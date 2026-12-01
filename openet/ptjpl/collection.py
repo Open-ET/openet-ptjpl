@@ -104,7 +104,7 @@ class Collection:
                 model_args['et_reference_resample'].lower() not in resample_methods):
             raise ValueError('unsupported et_reference_resample method')
 
-        self.landsat_c2_sr_collections = [
+        self.landsat_c02_l2_collections = [
             'LANDSAT/LT04/C02/T1_L2',
             'LANDSAT/LT05/C02/T1_L2',
             'LANDSAT/LE07/C02/T1_L2',
@@ -118,7 +118,7 @@ class Collection:
 
         # Check that collection IDs are supported
         for coll_id in self.collections:
-            if coll_id not in self.landsat_c2_sr_collections:
+            if coll_id not in self.landsat_c02_l2_collections:
                 raise ValueError(f'unsupported collection: {coll_id}')
 
         # Check that collections don't have "duplicates"
@@ -207,7 +207,7 @@ class Collection:
         # Build the variable image collection
         variable_coll = ee.ImageCollection([])
         for coll_id in self.collections:
-            if coll_id in self.landsat_c2_sr_collections:
+            if coll_id in self.landsat_c02_l2_collections:
                 input_coll = (
                     ee.ImageCollection(coll_id)
                     .filterDate(start_date, end_date)

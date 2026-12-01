@@ -316,7 +316,6 @@ def from_scene_et_fraction(
         interp_days=interp_days,
         use_joins=use_joins,
         compute_product=False,
-        # resample_method=et_reference_resample,
     )
 
     # The interpolate.daily() function can/will return the product of
@@ -424,7 +423,6 @@ def from_scene_et_fraction(
         if mask_partial_aggregations:
             aggregation_days = ee.Date(agg_end_date).difference(ee.Date(agg_start_date), 'day')
             aggregation_count_mask = aggregation_count_img.gte(aggregation_days.subtract(1))
-            # aggregation_count_mask = agg_count_img.gte(aggregation_days)
             output_img = output_img.updateMask(aggregation_count_mask)
 
         return (
@@ -433,7 +431,6 @@ def from_scene_et_fraction(
                 'system:index': ee.Date(agg_start_date).format(date_format),
                 'system:time_start': ee.Date(agg_start_date).millis()
             })
-            # .set(interp_properties)
         )
 
     # Combine input, interpolated, and derived values

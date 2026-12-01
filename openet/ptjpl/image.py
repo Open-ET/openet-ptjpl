@@ -101,6 +101,11 @@ class Image:
             et_reference_resample : {'nearest', 'bilinear', 'bicubic', None}
                 Reference ET resampling.  The default is None which is
                 equivalent to nearest neighbor resampling.
+            crop_pm_adjust_flag : bool
+            crop_pm_adjust_source : str
+            crop_pm_adjust_band : str
+            crop_type_source : str
+                Crop type source
             ta_band : str
                 Band containing the air temperature values in the 'ta_source' collection.
                 Must be set if a custom source collection is used.
@@ -230,12 +235,12 @@ class Image:
             self.crop_type_source = kwargs['crop_type_source']
         except:
             self.crop_type_source = None
-            # self.crop_type_source = 'USDA/NASS/CDL'
-        try:
-            self.crop_type_remap = kwargs['crop_type_remap']
-        except:
-            self.crop_type_remap = None
-            # self.crop_type_remap = 'CDL'
+        # CGM - Not currently used
+        # try:
+        #     self.crop_type_remap = kwargs['crop_type_remap']
+        # except:
+        #     self.crop_type_remap = None
+        #     # self.crop_type_remap = 'CDL'
 
         # Reference ET parameters
         try:
@@ -1143,7 +1148,7 @@ class Image:
 
     @lazy_property
     def crop_type(self):
-        """Crop type
+        """Crop type that will be used when crop_pm_adjust flag is set True
 
         Parameters
         ----------
@@ -1166,10 +1171,6 @@ class Image:
         Raises
         ------
         ValueError for unsupported crop_type_sources
-
-        Notes
-        -----
-        Copied from _crop_type() in the OpenET SIMS model.py
 
         """
         properties = ee.Dictionary()

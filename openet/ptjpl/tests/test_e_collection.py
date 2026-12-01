@@ -267,7 +267,7 @@ def test_Collection_build_filter_dates_lc08(collection_id, start_date, end_date)
 )
 def test_Collection_build_filter_dates_lc09(collection_id, start_date, end_date):
     """Test that Landsat 9 images before 2022-01-01 are filtered"""
-    coll_obj =default_coll_obj(
+    coll_obj = default_coll_obj(
         collections=[collection_id], start_date=start_date, end_date=end_date,
         geometry=ee.Geometry.Rectangle(-125, 25, -65, 50),
     )
