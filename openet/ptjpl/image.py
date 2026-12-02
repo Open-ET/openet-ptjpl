@@ -639,12 +639,12 @@ class Image:
     def W(self):
         """Instantaneous water heat flux"""
         W = ptjpl.W(
-            self.ST_C,
-            self.Td_C,
-            self.U,
-            self.Rn,
-            self.SWnet,
-            self.water_mask
+            WST=self.ST_C,
+            Td_C=self.Td_C,
+            U=self.U,
+            SWnet=self.SWnet,
+            Rn=self.Rn,
+            water_mask=self.water_mask
         )
 
         return W.rename(['W']).set(self._properties)
