@@ -2,9 +2,11 @@
 OpenET implementation of PT-JPL from LST
 Gregory Halverson, Jet Propulsion Laboratory
 """
+import math
+
 import ee
 
-from openet.ptjpl.daily_integration import daily_integration
+# from openet.ptjpl.daily_integration import daily_integration
 # from openet.ptjpl.meteorology import meteorology
 
 __author__ = "Gregory Halverson"
@@ -216,7 +218,7 @@ def Rn(SWin, SWout, LWin, LWout):
 
 
 def Rnd(Rn, hour_of_day, sunrise_hour, daylight_hours):
-    """Daily average net radiation
+    """Daily average net radiation [W m-2]
 
     Parameters
     ----------
@@ -229,8 +231,32 @@ def Rnd(Rn, hour_of_day, sunrise_hour, daylight_hours):
     Returns
     -------
     ee.Image
+
+    Notes
+    -----
+    This is the average rate of energy transfer from sunrise to sunset in watts per square meter
+    To get the total amount of energy transferred, factor seconds out of joules
+    The number of seconds for which this average is representative is (daylight_hours * 3600).
+
+    References
+    ----------
+    Verma et al, Bisht et al, and Lagouarde et al
+
     """
-    return daily_integration(Rn, hour_of_day, sunrise_hour, daylight_hours)
+    return (
+        Rn.multiply(1.6 / math.pi)
+        .divide(hour_of_day.subtract(sunrise_hour).multiply(math.pi).divide(daylight_hours).sin())
+    )
+    # return Rn.expression(
+    #     '1.6 * Rn / (pi * sin(pi * (hour_of_day - sunrise_hour) / daylight_hours)',
+    #     {
+    #         'Rn': Rn,
+    #         'hour_of_day': hour_of_day,
+    #         'sunrise_hour': sunrise_hour,
+    #         'daylight_hours': daylight_hours,
+    #         'pi': math.pi,
+    #     }
+    # )
 
 
 def Rns(Rn, LAI, water_mask, KRN=0.6):

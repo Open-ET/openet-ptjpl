@@ -383,9 +383,9 @@ def test_Rnd(Rn, hour_of_day, sunrise_hour, daylight_hours, expected, tol=1):
     output = utils.getinfo(
         model.Rnd(
             Rn=ee.Number(Rn),
-            hour_of_day=hour_of_day,
+            hour_of_day=ee.Number(hour_of_day),
             sunrise_hour=ee.Number(sunrise_hour),
-            daylight_hours=daylight_hours,
+            daylight_hours=ee.Number(daylight_hours),
         )
     )
     assert abs(output - expected) <= tol

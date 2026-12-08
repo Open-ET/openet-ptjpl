@@ -2,16 +2,21 @@ import ee
 import openet.core.common
 import openet.refetgee
 
-from openet.ptjpl.daylight_hours import sha_deg_from_doy_lat, sunrise_from_sha, daylight_from_sha
-from . import landsat
-from . import ptjpl
-from . import utils
+import openet.ptjpl.daylight_hours
+import openet.ptjpl.landsat as landsat
+import openet.ptjpl.meteorology as meteorology
+# TODO: Rename ptjpl.py to model.py
+import openet.ptjpl.ptjpl as ptjpl
+import openet.ptjpl.utils as utils
+# from . import landsat
+# from . import meteorology
+# from . import ptjpl
+# from . import utils
 
 DOWNSAMPLE_METHOD = "bilinear"
 
-STEFAN_BOLTZMAN_CONSTANT = 5.67036713e-8
-# KRN = 0.6
-KPAR = 0.5
+ERA5LAND_COLLECTIONS = ['ERA5LAND', 'ERA5-LAND', 'ERA5_LAND', 'ECMWF/ERA5_LAND/HOURLY']
+NLDAS2_COLLECTIONS = ['NLDAS', 'NLDAS2', 'NLDAS-2', 'NASA/NLDAS/FORA0125_H002']
 
 
 def lazy_property(fn):
@@ -340,7 +345,10 @@ class Image:
     @lazy_property
     def et_fraction(self):
         """Fraction of reference ET (equivalent to the Kc)"""
-        return self.ET.divide(self.et_reference).rename(['et_fraction']).set(self._properties)
+        return (
+            self.ET.divide(self.et_reference)
+            .rename(['et_fraction']).set(self._properties)
+        )
 
     @lazy_property
     def et_reference(self):
@@ -351,9 +359,7 @@ class Image:
             #   i.e. ee.ee_types.isNumber(self.et_reference_source)
             et_reference_img = ee.Image.constant(self.et_reference_source)
         elif type(self.et_reference_source) is str:
-            if self.et_reference_source.upper() in [
-                'ERA5LAND', 'ERA5-LAND', 'ERA5_LAND', 'ECMWF/ERA5_LAND/HOURLY'
-            ]:
+            if self.et_reference_source.upper() in ERA5LAND_COLLECTIONS:
                 # Get UTC offset from image centroid longitude (hours = lon / 15)
                 # approximate filter ERA5-Land (UTC) for the local day
                 centroid_lon = ee.Number(
@@ -373,9 +379,15 @@ class Image:
                 utc_start = local_midnight.advance(utc_offset_hours.multiply(-1), 'hour')
                 utc_end = utc_start.advance(1, 'day')
 
-                hourly_coll = ee.ImageCollection('ECMWF/ERA5_LAND/HOURLY').filterDate(utc_start, utc_end)
+                hourly_coll = (
+                    ee.ImageCollection('ECMWF/ERA5_LAND/HOURLY')
+                    .filterDate(utc_start, utc_end)
+                )
 
-                et_reference_img = openet.refetgee.Daily.era5_land(hourly_coll).etsz(self.et_reference_band)
+                et_reference_img = (
+                    openet.refetgee.Daily.era5_land(hourly_coll)
+                    .etsz(self.et_reference_band)
+                )
             else:
                 # Assume any other string source is an image collection ID (not an image ID)
                 et_reference_coll = (
@@ -392,14 +404,18 @@ class Image:
         if self.et_reference_factor:
             et_reference_img = et_reference_img.multiply(self.et_reference_factor)
 
-        return self.NDVI.multiply(0).add(et_reference_img) \
+        return (
+            self.NDVI.multiply(0).add(et_reference_img)
             .rename(['et_reference']).set(self._properties)
+        )
 
     @lazy_property
     def mask(self):
         """Mask of all active pixels (based on the final et)"""
-        return self.et.multiply(0).add(1).updateMask(1) \
+        return (
+            self.et.multiply(0).add(1).updateMask(1)
             .rename(['mask']).set(self._properties).uint8()
+        )
 
     @lazy_property
     def quality(self):
@@ -430,15 +446,17 @@ class Image:
 
     @lazy_property
     def SHA(self):
-        return sha_deg_from_doy_lat(self._doy, self.latitude)
+        return openet.ptjpl.daylight_hours.sha_deg_from_doy_lat(
+            doy=self._doy, latitude=self.latitude
+        )
 
     @lazy_property
     def sunrise_hour(self):
-        return sunrise_from_sha(self.SHA)
+        return openet.ptjpl.daylight_hours.sunrise_from_sha(self.SHA)
 
     @lazy_property
     def daylight_hours(self):
-        return daylight_from_sha(self.SHA)
+        return openet.ptjpl.daylight_hours.daylight_from_sha(self.SHA)
 
     @lazy_property
     def albedo(self):
@@ -493,28 +511,32 @@ class Image:
     @lazy_property
     def LAI(self):
         """Leaf area index (LAI) image"""
-        return ptjpl.LAI(self.NDVI, self.fIPAR).rename(['LAI']).set(self._properties)
+        return ptjpl.LAI(NDVI=self.NDVI).rename(['LAI']).set(self._properties)
 
     @lazy_property
     def SWin(self):
-        """Instantaneous incoming shortwave radiation in watts per square meter"""
-        SWin = self.rs
-
-        return SWin.rename(['SWin']).set(self._properties)
+        """Instantaneous incoming shortwave radiation [W m-2]"""
+        return self.rs.rename(['SWin']).set(self._properties)
 
     @lazy_property
     def SWout(self):
-        """Instantaneous outgoing shortwave radiation in watts per square meter"""
-        return ptjpl.SWout(self.SWin, self.albedo).rename(['SWout']).set(self._properties)
+        """Instantaneous outgoing shortwave radiation [W m-2]"""
+        return (
+            ptjpl.SWout(SWin=self.SWin, albedo=self.albedo)
+            .rename(['SWout']).set(self._properties)
+        )
 
     @lazy_property
     def SWnet(self):
-        """Instantaneous outgoing shortwave radiation in watts per square meter"""
-        return ptjpl.SWnet(self.SWin, self.SWout).rename(['SWnet']).set(self._properties)
+        """Instantaneous outgoing shortwave radiation [W m-2]"""
+        return (
+            ptjpl.SWnet(SWin=self.SWin, SWout=self.SWout)
+            .rename(['SWnet']).set(self._properties)
+        )
 
     @lazy_property
     def LWin(self):
-        """Incoming longwave radiation in watts per square meter
+        """Incoming longwave radiation [W m-2]
 
         Returns
         -------
@@ -534,8 +556,11 @@ class Image:
             raise ValueError(f'lwin_source not set\n')
         elif self.lwin_source.upper() in ['COMPUTED']:
             # Compute incoming longwave from the air temperature and vapor pressure
-            lwin_img = ptjpl.LWin(self.Ta_K, self.Ea_Pa).rename(['LWin']).set(self._properties)
-        elif self.lwin_source.upper() in ['ERA5LAND', 'ERA5-LAND', 'ERA5_LAND', 'ECMWF/ERA5_LAND/HOURLY']:
+            lwin_img = (
+                ptjpl.LWin(Ta_K=self.Ta_K, Ea_Pa=self.Ea_Pa)
+                .rename(['LWin']).set(self._properties)
+            )
+        elif self.lwin_source.upper() in ERA5LAND_COLLECTIONS:
             # ERA5-Land solar images are the accumulation of the previous hour
             # To compensate, shift the image date forward 30 minutes
             lwin_img = self.hourly_source_interpolate(
@@ -545,46 +570,69 @@ class Image:
             # Convert J m-2 to W m-2 hr-1
             lwin_img = lwin_img.divide(3600)
             lwin_img = utils.fill(lwin_img, pixels=2)
-        elif self.lwin_source.upper() in ['NLDAS', 'NLDAS2', 'NLDAS-2', 'NASA/NLDAS/FORA0125_H002']:
+        elif self.lwin_source.upper() in NLDAS2_COLLECTIONS:
             lwin_img = self.hourly_source_interpolate(
                 'NASA/NLDAS/FORA0125_H002', 'longwave_radiation', self._date
             )
         else:
-            lwin_img = self.hourly_source_interpolate(self.lwin_source, self.lwin_band, self._date)
+            lwin_img = self.hourly_source_interpolate(
+                self.lwin_source, self.lwin_band, self._date
+            )
 
         return self.LST.multiply(0).add(lwin_img.resample(DOWNSAMPLE_METHOD)).rename(['LWin'])
 
     @lazy_property
     def LWout(self):
-        """Instantaneous outgoing longwave radiation in watts per square meter"""
-        return ptjpl.LWout(self.LST, self.emissivity).rename(['LWout']).set(self._properties)
+        """Instantaneous outgoing longwave radiation [W m-2]"""
+        return (
+            ptjpl.LWout(LST=self.LST, emissivity=self.emissivity)
+            .rename(['LWout']).set(self._properties)
+        )
 
     @lazy_property
     def LWnet(self):
-        """Instantaneous net longwave radiation in watts per square meter"""
-        return ptjpl.LWnet(self.LWin, self.LWout).rename(['LWnet']).set(self._properties)
+        """Instantaneous net longwave radiation [W m-2]"""
+        return (
+            ptjpl.LWnet(LWin=self.LWin, LWout=self.LWout)
+            .rename(['LWnet']).set(self._properties)
+        )
 
     @lazy_property
     def Rn(self):
-        """Instantaneous net radiation"""
-        return ptjpl.Rn(self.SWin, self.SWout, self.LWin, self.LWout) \
+        """Instantaneous net radiation [W m-2]"""
+        return (
+            ptjpl.Rn(SWin=self.SWin, SWout=self.SWout, LWin=self.LWin, LWout=self.LWout)
             .rename(['Rn']).set(self._properties)
+        )
 
     @lazy_property
     def Rnd(self):
         """Daily average net radiation"""
-        return ptjpl.Rnd(self.Rn, self.hour_solar, self.sunrise_hour, self.daylight_hours) \
+        return (
+            ptjpl.Rnd(
+                Rn=self.Rn,
+                hour_of_day=self.hour_solar,
+                sunrise_hour=self.sunrise_hour,
+                daylight_hours=self.daylight_hours
+            )
             .rename(['Rnd']).set(self._properties)
+        )
 
     @lazy_property
     def Rns(self):
-        """Net radiation to the soil in watts per square meter"""
-        return ptjpl.Rns(self.Rn, self.LAI, self.water_mask).rename(['Rns']).set(self._properties)
+        """Net radiation to the soil [W m-2]"""
+        return (
+            ptjpl.Rns(Rn=self.Rn, LAI=self.LAI, water_mask=self.water_mask)
+            .rename(['Rns']).set(self._properties)
+        )
 
     @lazy_property
     def Rnc(self):
-        """Net radiation to the canopy in watts per square meter"""
-        return ptjpl.Rnc(self.Rn, self.Rns, self.water_mask).rename(['Rnc']).set(self._properties)
+        """Net radiation to the canopy [W m-2]"""
+        return (
+            ptjpl.Rnc(Rn=self.Rn, Rns=self.Rns, water_mask=self.water_mask)
+            .rename(['Rnc']).set(self._properties)
+        )
 
     @lazy_property
     def U(self):
@@ -595,13 +643,17 @@ class Image:
             wind_img = self.windspeed_source
         elif not self.windspeed_source:
             raise ValueError(f'windspeed_source not set\n')
-        elif self.windspeed_source.upper() in ['ERA5LAND', 'ERA5-LAND', 'ERA5_LAND', 'ECMWF/ERA5_LAND/HOURLY']:
+        elif self.windspeed_source.upper() in ERA5LAND_COLLECTIONS:
             wind_coll_id = 'ECMWF/ERA5_LAND/HOURLY'
-            wind_u = self.hourly_source_interpolate(wind_coll_id, 'u_component_of_wind_10m', self._date)
-            wind_v = self.hourly_source_interpolate(wind_coll_id, 'v_component_of_wind_10m', self._date)
+            wind_u = self.hourly_source_interpolate(
+                wind_coll_id, 'u_component_of_wind_10m', self._date
+            )
+            wind_v = self.hourly_source_interpolate(
+                wind_coll_id, 'v_component_of_wind_10m', self._date
+            )
             wind_img = wind_u.pow(2).add(wind_v.pow(2)).sqrt()
             wind_img = utils.fill(wind_img, pixels=2)
-        elif self.windspeed_source.upper() in ['NLDAS', 'NLDAS2', 'NLDAS-2', 'NASA/NLDAS/FORA0125_H002']:
+        elif self.windspeed_source.upper() in NLDAS2_COLLECTIONS:
             wind_coll_id = 'NASA/NLDAS/FORA0125_H002'
             wind_u = self.hourly_source_interpolate(wind_coll_id, 'wind_u', self._date)
             wind_v = self.hourly_source_interpolate(wind_coll_id, 'wind_v', self._date)
@@ -617,42 +669,51 @@ class Image:
 
     @lazy_property
     def SVP_kPa(self):
-        """Saturation vapor pressure in kilopascal"""
+        """Saturation vapor pressure [kPa]"""
         return ptjpl.SVP_kPa(self.Ta_C).rename(['SVP_kPa']).set(self._properties)
 
     @lazy_property
     def VPD_kPa(self):
-        """Vapor pressure deficit in kilopascal"""
-        return ptjpl.VPD_kPa(self.Ea_kPa, self.SVP_kPa).rename(['VPD_kPa']).set(self._properties)
+        """Vapor pressure deficit [kPa]"""
+        return (
+            ptjpl.VPD_kPa(Ea_kPa=self.Ea_kPa, SVP_kPa=self.SVP_kPa)
+            .rename(['VPD_kPa']).set(self._properties)
+        )
 
     @lazy_property
     def RH(self):
-        """Relative humidity"""
-        return ptjpl.RH(self.Ea_kPa, self.SVP_kPa).rename(['RH']).set(self._properties)
+        """Relative humidity [0-1]"""
+        return (
+            ptjpl.RH(Ea_kPa=self.Ea_kPa, SVP_kPa=self.SVP_kPa)
+            .rename(['RH']).set(self._properties)
+        )
 
     @lazy_property
     def Td_C(self):
-        """Relative humidity"""
-        return ptjpl.Td(self.Ta_C, self.RH).rename(['Td']).set(self._properties)
+        """Dew point temperature [C]"""
+        return ptjpl.Td(Ta_C=self.Ta_C, RH=self.RH).rename(['Td']).set(self._properties)
 
     @lazy_property
     def W(self):
-        """Instantaneous water heat flux"""
-        W = ptjpl.W(
-            WST=self.ST_C,
-            Td_C=self.Td_C,
-            U=self.U,
-            SWnet=self.SWnet,
-            Rn=self.Rn,
-            water_mask=self.water_mask
+        """Instantaneous water heat flux [W m-2]"""
+        return (
+            ptjpl.W(
+                WST=self.ST_C,
+                Td_C=self.Td_C,
+                U=self.U,
+                SWnet=self.SWnet,
+                Rn=self.Rn,
+                water_mask=self.water_mask
+            )
+            .rename(['W']).set(self._properties)
         )
-
-        return W.rename(['W']).set(self._properties)
 
     @lazy_property
     def G(self):
-        """Instantaneous soil heat flux from Rn and fractional vegetation cover"""
-        G = ptjpl.G(self.Rn, self.fIPAR, self.Rns, self.W, self.water_mask)
+        """Instantaneous soil heat flux [W m-2]"""
+        G = ptjpl.G(
+            Rn=self.Rn, fIPAR=self.fIPAR, Rns=self.Rns, W=self.W, water_mask=self.water_mask
+        )
         # G = G.where(self.water_mask, self.W)
         # G = G.updateMask(self.water_mask.Not())
 
@@ -666,81 +727,126 @@ class Image:
     @lazy_property
     def delta(self):
         """Slope of saturation vapor pressure to air temperature"""
-        return ptjpl.delta(self.Ta_C).rename(['delta']).set(self._properties)
+        return ptjpl.delta(Ta_C=self.Ta_C).rename(['delta']).set(self._properties)
 
     @lazy_property
     def fwet(self):
         """Relative surface wetness"""
-        return ptjpl.fwet(self.RH).rename(['fwet']).set(self._properties)
+        return ptjpl.fwet(RH=self.RH).rename(['fwet']).set(self._properties)
 
     @lazy_property
     def fg(self):
         """Green canopy fraction"""
-        return ptjpl.fg(self.fAPAR, self.fIPAR).rename(['fg']).set(self._properties)
+        return (
+            ptjpl.fg(fAPAR=self.fAPAR, fIPAR=self.fIPAR)
+            .rename(['fg']).set(self._properties)
+        )
 
     @lazy_property
     def fM(self):
         """Plant moisture constraint"""
-        return ptjpl.fM(self.fAPAR, self.fAPARmax).rename(['fM']).set(self._properties)
+        return (
+            ptjpl.fM(fAPAR=self.fAPAR, fAPARmax=self.fAPARmax)
+            .rename(['fM']).set(self._properties)
+        )
 
     @lazy_property
     def fSM(self):
         """Soil moisture constraint"""
-        return ptjpl.fSM(self.RH, self.VPD_kPa).rename(['fSM']).set(self._properties)
+        return (
+            ptjpl.fSM(RH=self.RH, VPD_kPa=self.VPD_kPa)
+            .rename(['fSM']).set(self._properties)
+        )
 
     @lazy_property
     def fT(self):
         """Plant temperature constraint"""
-        return ptjpl.fT(self.Ta_C, self.Topt).rename(['fT']).set(self._properties)
+        return (
+            ptjpl.fT(Ta_C=self.Ta_C, Topt=self.Topt)
+            .rename(['fT']).set(self._properties)
+        )
 
     @lazy_property
     def epsilon(self):
         """Plant temperature constraint"""
-        return ptjpl.epsilon(self.delta).rename(['epsilon']).set(self._properties)
+        return ptjpl.epsilon(delta=self.delta).rename(['epsilon']).set(self._properties)
 
     @lazy_property
     def LEc(self):
-        """Instantaneous canopy transpiration in watts per square meter"""
-        return ptjpl.LEc(self.fwet, self.fg, self.fT, self.fM, self.epsilon, self.Rnc) \
+        """Instantaneous canopy transpiration [W m-2]"""
+        return (
+            ptjpl.LEc(
+                Rnc=self.Rnc,
+                fwet=self.fwet,
+                fg=self.fg,
+                fT=self.fT,
+                fM=self.fM,
+                epsilon=self.epsilon
+            )
             .rename(['LEc']).set(self._properties)
+        )
 
     @lazy_property
     def LEi(self):
-        """Instantaneous interception evaporation in watts per square meter"""
-        return ptjpl.LEi(self.fwet, self.epsilon, self.Rnc) \
+        """Instantaneous interception evaporation [W m-2]"""
+        return (
+            ptjpl.LEi(Rnc=self.Rnc, fwet=self.fwet, epsilon=self.epsilon)
             .rename(['LEi']).set(self._properties)
+        )
 
     @lazy_property
     def LEs(self):
-        """Instantaneous soil evaporation in watts per square meter"""
-        return ptjpl.LEs(self.fwet, self.fSM, self.epsilon, self.Rns, self.G) \
+        """Instantaneous soil evaporation [W m-2]"""
+        return (
+            ptjpl.LEs(
+                Rns=self.Rns,
+                G=self.G,
+                fwet=self.fwet,
+                fSM=self.fSM,
+                epsilon=self.epsilon
+            )
             .rename(['LEs']).set(self._properties)
+        )
 
     @lazy_property
     def LE(self):
-        """Instantaneous evapotranspiration in watts per square meter"""
-        return ptjpl.LE(self.LEc, self.LEi, self.LEs, self.PET, self.water_mask) \
+        """Instantaneous latent heat flux [W m-2]"""
+        return (
+            ptjpl.LE(
+                LEc=self.LEc,
+                LEi=self.LEi,
+                LEs=self.LEs,
+                PET=self.PET,
+                water_mask=self.water_mask
+            )
             .rename(['LE']).set(self._properties)
+        )
 
     @lazy_property
     def EF(self):
         """Evaporative fraction"""
-        return ptjpl.EF(self.LE, self.Rn, self.G).rename(['EF']).set(self._properties)
+        return (
+            ptjpl.EF(LE=self.LE, Rn=self.Rn, G=self.G)
+            .rename(['EF']).set(self._properties)
+        )
 
     @lazy_property
     def LEd(self):
         """Daily latent heat flux"""
-        return ptjpl.LEd(self.EF, self.Rnd).rename(['LEd']).set(self._properties)
+        return ptjpl.LEd(EF=self.EF, Rnd=self.Rnd).rename(['LEd']).set(self._properties)
 
     @lazy_property
     def PET(self):
-        """Potential instantaneous latent heat flux in watts per square meter"""
-        return ptjpl.PET(self.epsilon, self.Rn, self.G).rename(['PET']).set(self._properties)
+        """Potential instantaneous latent heat flux [W m-2]"""
+        return (
+            ptjpl.PET(Rn=self.Rn, G=self.G, epsilon=self.epsilon)
+            .rename(['PET']).set(self._properties)
+        )
 
     @lazy_property
     def ET(self):
-        """Actual evapotranspiration in mm/day"""
-        et_img = ptjpl.ET(self.LEd, self.daylight_hours)
+        """Actual evapotranspiration [mm day-1]"""
+        et_img = ptjpl.ET(LEd=self.LEd, daylight_hours=self.daylight_hours)
 
         if self.crop_pm_adjust_flag:
             et_img = et_img.multiply(self.crop_pm_adjust)
@@ -750,7 +856,7 @@ class Image:
     @lazy_property
     def ESI(self):
         """Ratio of instantaneous latent heat flux to potential latent heat flux"""
-        return ptjpl.ESI(self.LE, self.PET).rename(['ESI']).set(self._properties)
+        return ptjpl.ESI(LE=self.LE, PET=self.PET).rename(['ESI']).set(self._properties)
 
     @lazy_property
     def ea(self):
@@ -780,7 +886,7 @@ class Image:
             ea_img = ee.Image(self.ea_source)
         elif not self.ea_source:
             raise ValueError(f'ea_source not set\n')
-        elif self.ea_source.upper() in ['ERA5LAND', 'ERA5-LAND', 'ERA5_LAND', 'ECMWF/ERA5_LAND/HOURLY']:
+        elif self.ea_source.upper() in ERA5LAND_COLLECTIONS:
             ea_coll_id = 'ECMWF/ERA5_LAND/HOURLY'
             tdew_img = (
                 self.hourly_source_interpolate(ea_coll_id, 'dewpoint_temperature_2m', self._date)
@@ -791,7 +897,7 @@ class Image:
                 .multiply(1000)
             )
             ea_img = utils.fill(ea_img, pixels=2)
-        elif self.ea_source.upper() in ['NLDAS', 'NLDAS2', 'NLDAS-2', 'NASA/NLDAS/FORA0125_H002']:
+        elif self.ea_source.upper() in NLDAS2_COLLECTIONS:
             # NLDAS air pressure is in units of Pa
             ea_coll_id = 'NASA/NLDAS/FORA0125_H002'
             sph_img = self.hourly_source_interpolate(ea_coll_id, 'specific_humidity', self._date)
@@ -825,7 +931,7 @@ class Image:
 
     @lazy_property
     def rs(self):
-        """Incoming shortwave radiation in watts per square meter
+        """Incoming shortwave radiation [W m-2]
 
         Returns
         -------
@@ -843,7 +949,7 @@ class Image:
             raise ValueError(f'rs_source not set\n')
         elif isinstance(self.rs_source, ee.computedobject.ComputedObject):
             rs_img = ee.Image(self.rs_source)
-        elif self.rs_source.upper() in ['ERA5LAND', 'ERA5-LAND', 'ERA5_LAND', 'ECMWF/ERA5_LAND/HOURLY']:
+        elif self.rs_source.upper() in ERA5LAND_COLLECTIONS:
             # ERA5-Land solar images are the accumulation of the previous hour
             # To compensate, shift the image date forward 30 minutes
             rs_img = self.hourly_source_interpolate(
@@ -853,7 +959,7 @@ class Image:
             # Convert J m-2 to W m-2 hr-1
             rs_img = rs_img.divide(3600)
             rs_img = utils.fill(rs_img, pixels=2)
-        elif self.rs_source.upper() in ['NLDAS', 'NLDAS2', 'NLDAS-2', 'NASA/NLDAS/FORA0125_H002']:
+        elif self.rs_source.upper() in NLDAS2_COLLECTIONS:
             rs_img = self.hourly_source_interpolate(
                 'NASA/NLDAS/FORA0125_H002', 'shortwave_radiation', self._date
             )
@@ -883,11 +989,11 @@ class Image:
             ta_img = ee.Image(self.ta_source)
         elif not self.ta_source:
             raise ValueError(f'ta_source not set\n')
-        elif self.ta_source.upper() in ['ERA5LAND', 'ERA5-LAND', 'ERA5_LAND', 'ECMWF/ERA5_LAND/HOURLY']:
+        elif self.ta_source.upper() in ERA5LAND_COLLECTIONS:
             ta_coll_id = 'ECMWF/ERA5_LAND/HOURLY'
             ta_img = self.hourly_source_interpolate(ta_coll_id, 'temperature_2m', self._date)
             ta_img = utils.fill(ta_img, pixels=2)
-        elif self.ta_source.upper() in ['NLDAS', 'NLDAS2', 'NLDAS-2', 'NASA/NLDAS/FORA0125_H002']:
+        elif self.ta_source.upper() in NLDAS2_COLLECTIONS:
             ta_coll_id = 'NASA/NLDAS/FORA0125_H002'
             ta_img = self.hourly_source_interpolate(ta_coll_id, 'temperature', self._date).add(273.15)
         elif self.ta_source.upper() == 'RTMA':
@@ -932,12 +1038,12 @@ class Image:
 
     @lazy_property
     def Ta_K(self):
-        """Near-surface air temperature in Kelvin"""
+        """Near-surface air temperature [K]"""
         return self.ta.rename(['Ta_K']).set(self._properties)
 
     @lazy_property
     def Ta_C(self):
-        """Near-surface air temperature in Celsius"""
+        """Near-surface air temperature [C]"""
         Ta_C = self.Ta_K.subtract(273.15)
         Ta_C = Ta_C.resample(DOWNSAMPLE_METHOD)
         Ta_C = self.LST.multiply(0).add(Ta_C)
@@ -1004,8 +1110,6 @@ class Image:
         new instance of Image class
 
         """
-        # DEADBEEF - Should the supported image collection IDs and helper
-        # function mappings be set in a property or method of the Image class?
         collection_methods = {
             'LANDSAT/LT04/C02/T1_L2': 'from_landsat_c2_sr',
             'LANDSAT/LT05/C02/T1_L2': 'from_landsat_c2_sr',

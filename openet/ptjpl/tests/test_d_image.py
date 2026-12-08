@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, UTC
 
 import ee
 import pytest
@@ -13,7 +13,7 @@ import openet.ptjpl.utils as utils
 COLL_ID = 'LANDSAT/LC08/C02/T1_L2/'
 SCENE_ID = 'LC08_044033_20170716'
 SCENE_TIME = 1500230731090
-SCENE_DT = datetime.utcfromtimestamp(SCENE_TIME / 1000.0)
+SCENE_DT = datetime.fromtimestamp(SCENE_TIME / 1000.0, tz=UTC)
 SCENE_DATE = SCENE_DT.strftime('%Y-%m-%d')
 SCENE_DOY = int(SCENE_DT.strftime('%j'))
 SCENE_0UTC_DT = datetime.strptime(SCENE_DATE, '%Y-%m-%d')
@@ -338,7 +338,7 @@ def test_Image_ea_source_custom(ea_source, pair_band, sph_band, scene_time, xy, 
     m._date = ee.Date(scene_time)
     output = utils.point_image_value(ee.Image(m.ea), xy, scale=30)
     assert abs(output['ea'] - expected) <= tol
-    
+
 
 def test_Image_lwin_sources_exception():
     with pytest.raises(ValueError):
@@ -455,12 +455,12 @@ def test_Image_rs_source_custom(rs_source, rs_band, scene_time, xy, expected, to
     m._date = ee.Date(scene_time)
     output = utils.point_image_value(ee.Image(m.rs), xy, scale=30)
     assert abs(output['rs'] - expected) <= tol
-    
+
 
 def test_Image_ta_sources_exception():
     with pytest.raises(ValueError):
         utils.getinfo(default_image_obj(ta_source='').ta)
-        
+
 
 @pytest.mark.parametrize(
     'ta_source, xy, expected',
@@ -546,7 +546,7 @@ def test_Image_windspeed_source_custom(windspeed_source, windspeed_band,
     m._date = ee.Date(scene_time)
     output = utils.point_image_value(ee.Image(m.U), xy, scale=1000)
     assert abs(output['U'] - expected) <= tol
-    
+
 
 def test_Image_topt_sources_exception():
     with pytest.raises(ValueError):
@@ -1079,9 +1079,16 @@ def test_Model_crop_pm_adjust_values(crop_pm_adjust_source, xy, expected, tol=0.
         ],
     ]
 )
-def test_Model_et_crop_pm_adjust_flag(crop_pm_adjust_flag, crop_pm_adjust_source,
-                                      xy, expected, tol=0.01):
+def test_Model_et_crop_pm_adjust_flag(
+        crop_pm_adjust_flag, crop_pm_adjust_source, xy, expected, tol=0.01
+):
     output = utils.point_image_value(default_image_obj(
         crop_pm_adjust_flag=crop_pm_adjust_flag,
         crop_pm_adjust_source=crop_pm_adjust_source).et, xy)
     assert abs(output['et'] - expected) <= tol
+
+
+def test_Image_from_landsat_c2_sr_et_test_point_et_value():
+    """Check the output ET values at specific test point locations"""
+    image = model.Image.from_landsat_c2_sr('LANDSAT/LC08/C02/T1_L2/LC08_044033_20170716')
+    assert utils.point_image_value(image.et, (-121.5265, 38.74))['et'] > 0

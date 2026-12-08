@@ -8,19 +8,32 @@ __author__ = "Gregory Halverson"
 
 
 def day_angle_rad_from_doy(doy):
-    """
-    Calculate day angle in radians from day of year between 1 and 365.
-    :param doy: day of year
-    :type doy: ee.Number
+    """Day angle in radians from day of year between 1 and 365.
 
+    Parameters
+    ----------
+    doy : ee.Number
+        Day of year
+
+    Returns
+    -------
+    ee.Number
     """
     return doy.subtract(1).multiply(2 * math.pi / 365)
     # return (2 * pi * (doy - 1)) / 365
 
 
 def solar_dec_deg_from_day_angle_rad(day_angle_rad):
-    """
-    This function calculates solar declination in degrees from day angle in radians.
+    """Solar declination [deg]
+
+    Parameters
+    ----------
+    day_angle_rad : ee.Number
+        Day angle [rad]
+
+    Returns
+    -------
+    ee.Number
     """
     # CGM - Moved the subtract operation (minus signs) into the multiplication
     return (
@@ -42,28 +55,30 @@ def solar_dec_deg_from_day_angle_rad(day_angle_rad):
 
 
 def sha_deg_from_doy_lat(doy, latitude):
+    """Sunrise hour angle [deg]
+
+    Parameters
+    ----------
+    doy : ee.Number
+        Day of year between 1 and 365
+    latitude : ee.Image, ee.Number
+        Latitude [deg]
     """
-    This function calculates sunrise hour angle in degrees from latitude in
-    degrees and day of year between 1 and 365.
-    """
+    # convert latitude to radians
+    latitude_rad = latitude.multiply(math.pi / 180)
+
     # calculate day angle in radians
     day_angle_rad = day_angle_rad_from_doy(doy)
 
     # calculate solar declination in degrees
     solar_dec_deg = solar_dec_deg_from_day_angle_rad(day_angle_rad)
 
-    # convert latitude to radians
-    latitude_rad = latitude.multiply(math.pi / 180)
-    # latitude_rad = np.radians(latitude)
-
     # convert solar declination to radians
     solar_dec_rad = solar_dec_deg.multiply(math.pi / 180)
-    # solar_dec_rad = np.radians(solar_dec_deg)
 
     # calculate cosine of sunrise angle at latitude and solar declination
     # need to keep the cosine for polar correction
     sunrise_cos = latitude_rad.tan().multiply(-1).multiply(solar_dec_rad.tan())
-    # sunrise_cos = -np.tan(latitude_rad) * np.tan(solar_dec_rad)
 
     # calculate sunrise angle in radians from cosine
     sunrise_rad = sunrise_cos.acos()
@@ -80,16 +95,24 @@ def sha_deg_from_doy_lat(doy, latitude):
 
 
 def sunrise_from_sha(sha_deg):
-    """
-    This function calculates sunrise hour from sunrise hour angle in degrees.
+    """Sunrise hour
+
+    Parameters
+    ----------
+    sha_deg : ee.Number
+        Sunrise hour angle [deg]
     """
     return sha_deg.divide(15.0).multiply(-1).add(12)
     # return 12.0 - (sha_deg / 15.0)
 
 
 def daylight_from_sha(sha_deg):
-    """
-    This function calculates daylight hours from sunrise hour angle in degrees.
+    """Daylight hours
+
+    Parameters
+    ----------
+    sha_deg : ee.Number
+        Sunrise hour angle [deg]
     """
     return sha_deg.multiply(2.0 / 15.0)
     # return (2.0 / 15.0) * sha_deg
