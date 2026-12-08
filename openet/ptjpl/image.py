@@ -5,13 +5,10 @@ import openet.refetgee
 import openet.ptjpl.daylight_hours
 import openet.ptjpl.landsat as landsat
 import openet.ptjpl.meteorology as meteorology
+import openet.ptjpl.vegetation as vegetation
 # TODO: Rename ptjpl.py to model.py
 import openet.ptjpl.ptjpl as ptjpl
 import openet.ptjpl.utils as utils
-# from . import landsat
-# from . import meteorology
-# from . import ptjpl
-# from . import utils
 
 DOWNSAMPLE_METHOD = "bilinear"
 
@@ -496,22 +493,22 @@ class Image:
     @lazy_property
     def SAVI(self):
         """Soil adjusted vegetation index (SAVI)"""
-        return ptjpl.SAVI(self.NDVI).rename(['SAVI']).set(self._properties)
+        return vegetation.SAVI(self.NDVI).rename(['SAVI']).set(self._properties)
 
     @lazy_property
     def fAPAR(self):
         """Fraction of absorbed photosynthetically active radiation"""
-        return ptjpl.fAPAR(self.SAVI).rename(['fAPAR']).set(self._properties)
+        return vegetation.fAPAR(self.SAVI).rename(['fAPAR']).set(self._properties)
 
     @lazy_property
     def fIPAR(self):
         """Fraction of intercepted photosynthetically active radiation"""
-        return ptjpl.fIPAR(self.NDVI).rename(['fIPAR']).set(self._properties)
+        return vegetation.fIPAR(self.NDVI).rename(['fIPAR']).set(self._properties)
 
     @lazy_property
     def LAI(self):
         """Leaf area index (LAI) image"""
-        return ptjpl.LAI(NDVI=self.NDVI).rename(['LAI']).set(self._properties)
+        return vegetation.LAI(NDVI=self.NDVI).rename(['LAI']).set(self._properties)
 
     @lazy_property
     def SWin(self):
@@ -670,13 +667,13 @@ class Image:
     @lazy_property
     def SVP_kPa(self):
         """Saturation vapor pressure [kPa]"""
-        return ptjpl.SVP_kPa(self.Ta_C).rename(['SVP_kPa']).set(self._properties)
+        return meteorology.SVP_kPa(self.Ta_C).rename(['SVP_kPa']).set(self._properties)
 
     @lazy_property
     def VPD_kPa(self):
         """Vapor pressure deficit [kPa]"""
         return (
-            ptjpl.VPD_kPa(Ea_kPa=self.Ea_kPa, SVP_kPa=self.SVP_kPa)
+            meteorology.VPD_kPa(Ea_kPa=self.Ea_kPa, SVP_kPa=self.SVP_kPa)
             .rename(['VPD_kPa']).set(self._properties)
         )
 
@@ -684,14 +681,14 @@ class Image:
     def RH(self):
         """Relative humidity [0-1]"""
         return (
-            ptjpl.RH(Ea_kPa=self.Ea_kPa, SVP_kPa=self.SVP_kPa)
+            meteorology.RH(Ea_kPa=self.Ea_kPa, SVP_kPa=self.SVP_kPa)
             .rename(['RH']).set(self._properties)
         )
 
     @lazy_property
     def Td_C(self):
         """Dew point temperature [C]"""
-        return ptjpl.Td(Ta_C=self.Ta_C, RH=self.RH).rename(['Td']).set(self._properties)
+        return meteorology.Td(Ta_C=self.Ta_C, RH=self.RH).rename(['Td']).set(self._properties)
 
     @lazy_property
     def W(self):
@@ -727,18 +724,18 @@ class Image:
     @lazy_property
     def delta(self):
         """Slope of saturation vapor pressure to air temperature"""
-        return ptjpl.delta(Ta_C=self.Ta_C).rename(['delta']).set(self._properties)
+        return meteorology.delta(Ta_C=self.Ta_C).rename(['delta']).set(self._properties)
 
     @lazy_property
     def fwet(self):
         """Relative surface wetness"""
-        return ptjpl.fwet(RH=self.RH).rename(['fwet']).set(self._properties)
+        return meteorology.fwet(RH=self.RH).rename(['fwet']).set(self._properties)
 
     @lazy_property
     def fg(self):
         """Green canopy fraction"""
         return (
-            ptjpl.fg(fAPAR=self.fAPAR, fIPAR=self.fIPAR)
+            vegetation.fg(fAPAR=self.fAPAR, fIPAR=self.fIPAR)
             .rename(['fg']).set(self._properties)
         )
 
@@ -746,7 +743,7 @@ class Image:
     def fM(self):
         """Plant moisture constraint"""
         return (
-            ptjpl.fM(fAPAR=self.fAPAR, fAPARmax=self.fAPARmax)
+            vegetation.fM(fAPAR=self.fAPAR, fAPARmax=self.fAPARmax)
             .rename(['fM']).set(self._properties)
         )
 
@@ -754,7 +751,7 @@ class Image:
     def fSM(self):
         """Soil moisture constraint"""
         return (
-            ptjpl.fSM(RH=self.RH, VPD_kPa=self.VPD_kPa)
+            meteorology.fSM(RH=self.RH, VPD_kPa=self.VPD_kPa)
             .rename(['fSM']).set(self._properties)
         )
 
@@ -762,14 +759,17 @@ class Image:
     def fT(self):
         """Plant temperature constraint"""
         return (
-            ptjpl.fT(Ta_C=self.Ta_C, Topt=self.Topt)
+            meteorology.fT(Ta_C=self.Ta_C, Topt=self.Topt)
             .rename(['fT']).set(self._properties)
         )
 
     @lazy_property
     def epsilon(self):
         """Plant temperature constraint"""
-        return ptjpl.epsilon(delta=self.delta).rename(['epsilon']).set(self._properties)
+        return (
+            meteorology.epsilon(delta=self.delta)
+            .rename(['epsilon']).set(self._properties)
+        )
 
     @lazy_property
     def LEc(self):

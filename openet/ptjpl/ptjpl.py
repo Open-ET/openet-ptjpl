@@ -17,73 +17,6 @@ STEFAN_BOLTZMAN_CONSTANT = 5.67036713e-8
 # Priestley-Taylor coefficient alpha
 PT_ALPHA = 1.26
 
-# Psychrometric constant gamma in pascals over kelvin
-# Same as value for ventilated (Asmann type) psychrometers, with an air movement of 5 m/s
-# http://www.fao.org/docrep/x0490e/x0490e07.htm
-PSYCHROMETRIC_GAMMA = 0.0662  # Pa/K
-
-
-def SAVI(NDVI):
-    """Soil adjusted vegetation index
-
-    Parameters
-    ----------
-    NDVI : ee.Image, ee.Number
-        Normalized difference vegetation index
-
-    Returns
-    -------
-    ee.Image
-    """
-    return NDVI.multiply(0.45).add(0.132)
-
-
-def fAPAR(SAVI):
-    """Fraction of absorbed photosynthetically active radiation
-
-    Parameters
-    ----------
-    SAVI : ee.Image, ee.Number
-        Soil adjusted vegetation index
-
-    Returns
-    -------
-    ee.Image
-    """
-    return SAVI.multiply(1.3632).subtract(0.048).clamp(0, 1)
-
-
-def fIPAR(NDVI):
-    """Fraction of intercepted photosynthetically active radiation
-
-    Parameters
-    ----------
-    NDVI : ee.Image, ee.Number
-        Normalized difference vegetation index
-
-    Returns
-    -------
-    ee.Image
-    """
-    return NDVI.subtract(0.05).clamp(0, 1)
-
-
-def LAI(NDVI, KPAR=0.5):
-    """Leaf area index
-
-    Parameters
-    ----------
-    NDVI : ee.Image, ee.Number
-        Normalized difference vegetation index
-    KPAR : float, optional
-
-    Returns
-    -------
-    ee.Image
-    """
-    return fIPAR(NDVI).multiply(-1).add(1).log().multiply(-1).multiply(1 / KPAR)
-    # return fIPAR.expression('-log(1 - fIPAR) * (1 / KPAR)', {'fIPAR': fIPAR, 'KPAR': KPAR})
-
 
 def SWout(SWin, albedo):
     """Outgoing shortwave radiation [W m-2]
@@ -152,14 +85,6 @@ def LWout(LST, emissivity):
     ee.Image
     """
     return LST.pow(4).multiply(emissivity).multiply(STEFAN_BOLTZMAN_CONSTANT)
-    # return LST.expression(
-    #     'emissivity * STEFAN_BOLTZMAN_CONSTANT * (LST ** 4)',
-    #     {
-    #         'LST': LST,
-    #         'emissivity': emissivity,
-    #         'STEFAN_BOLTZMAN_CONSTANT': STEFAN_BOLTZMAN_CONSTANT,
-    #     }
-    # )
 
 
 def SWnet(SWin, SWout):
@@ -390,203 +315,12 @@ def G(Rn, fIPAR, Rns, W, water_mask=None, g_max_proportion=0.35):
     return Rn.multiply(0).add(G.unmask(0).add(W.unmask(0)))
 
 
-def SVP_kPa(Ta_C):
-    """Saturation vapor pressure [kPa]
-
-    Parameters
-    ----------
-    Ta_C : ee.Image, ee.Number
-        Near-surface air temperature [C]
-
-    Returns
-    -------
-    ee.Image
-    """
-    return Ta_C.multiply(17.27).divide(Ta_C.add(237.7)).exp().multiply(0.611).max(1)
-
-
-def VPD_kPa(Ea_kPa, SVP_kPa):
-    """Vapor pressure deficit [kPa]
-
-    Parameters
-    ----------
-    Ea_kPa : ee.Image
-        Water vapor pressure [kPa]
-    SVP_kPa : ee.Image
-        Saturation vapor pressure [kPa]
-
-    Returns
-    -------
-    ee.Image
-    """
-    VPD = SVP_kPa.subtract(Ea_kPa)
-
-    # Lower bound of vapor pressure deficit is zero, negative values replaced with nodata
-    VPD = VPD.updateMask(VPD.gte(0))
-
-    return VPD
-
-
-def RH(Ea_kPa, SVP_kPa):
-    """Relative humidity [0-1]
-
-    Parameters
-    ----------
-    Ea_kPa : ee.Image
-        Water vapor pressure [kPa]
-    SVP_kPa : ee.Image, ee.Number
-        Saturation vapor pressure [kPa]
-
-    Returns
-    -------
-    ee.Image
-    """
-    return Ea_kPa.divide(SVP_kPa).min(1)
-
-
-def Td(Ta_C, RH):
-    """Dew point temperature [C]
-
-    Parameters
-    ----------
-    Ta_C : ee.Image, ee.Number
-        Near-surface air temperature [C]
-    RH : ee.Image, ee.Number
-        Relative humidity [0-1
-
-    Returns
-    -------
-    ee.Image
-    """
-    return RH.multiply(-100).add(100).divide(-5).add(Ta_C)
-    # return RH.expression("Ta_C - ((100 - RH * 100) / 5.0)", {"Ta_C": Ta_C, "RH": RH})
-
-
-def fwet(RH):
-    """Relative surface wetness [0-1]
-
-    Parameters
-    ----------
-    RH : ee.Image, ee.Number
-        Relative humidity [0-1]
-
-    Returns
-    -------
-    ee.Image
-    """
-    return RH.pow(4)
-
-
-def delta(Ta_C):
-    """Slope of saturation vapor pressure to air temperature
-
-    Parameters
-    ----------
-    Ta_C : ee.Image
-        Near-surface air temperature [C]
-
-    Returns
-    -------
-    ee.Image
-    """
-    return Ta_C.expression(
-        '4098 * (0.6108 * exp(17.27 * Ta_C / (237.7 + Ta_C))) / (Ta_C + 237.3) ** 2',
-        {'Ta_C': Ta_C}
-    )
-    #return (
-    #     Ta_C.multiply(17.27).divide(Ta_C.add(237.7)).exp()
-    #    .multiply(0.6108 * 4098).divide(Ta_C.add(237.3).pow(2))
-    #)
-
-
-def fg(fAPAR, fIPAR):
-    """Green canopy fraction
-
-    Parameters
-    ----------
-    fAPAR : ee.Image, ee.Number
-        Fraction of absorbed photosynthetically active radiation
-    fIPAR : ee.Image, ee.Number
-        Fraction of intercepted photosynthetically active radiation
-
-    Returns
-    -------
-    ee.Image
-    """
-    return fAPAR.divide(fIPAR).clamp(0, 1)
-
-
-def fM(fAPAR, fAPARmax):
-    """Plant moisture constraint
-
-    Parameters
-    ----------
-    fAPAR : ee.Image, ee.Number
-        Fraction of absorbed photosynthetically active radiation
-    fAPARmax : ee.Image, ee.Number
-        Maximum fraction of absorbed photosynthetically activate radiation
-
-    Returns
-    -------
-    ee.Image
-    """
-    return fAPAR.divide(fAPARmax).clamp(0, 1)
-
-
-def fSM(RH, VPD_kPa, beta=1.0):
-    """Soil moisture constraint
-
-    Parameters
-    ----------
-    RH : ee.Image, ee.Number
-        Relative humidity [0-1]
-    VPD_kPa : ee.Image, ee.Number
-        Vapor pressure deficit [kPa]
-    beta : float, optional
-
-    Returns
-    -------
-    ee.Image
-    """
-    return RH.pow(VPD_kPa.divide(beta)).clamp(0, 1)
-
-
-def fT(Ta_C, Topt):
-    """Plant temperature constraint
-
-    Parameters
-    ----------
-    Ta_C : ee.Image
-        Near-surface air temperature [C]
-    Topt : ee.Image, ee.Number
-        Optimum temperature [C]
-
-    Returns
-    -------
-    ee.Image
-    """
-    return Ta_C.subtract(Topt).divide(Topt).pow(2).multiply(-1).exp()
-    # return Ta_C.expression(
-    #     'exp(-(((Ta_C - Topt) / Topt) ** 2))', {'Ta_C': Ta_C, 'Topt': Topt}
-    # )
-
-
-def epsilon(delta):
-    """Energy partitioning coefficient"""
-    return delta.divide(delta.add(PSYCHROMETRIC_GAMMA))
-    # return delta.expression(
-    #     'delta / (delta + PSYCHROMETRIC_GAMMA)',
-    #     {'delta': delta, 'PSYCHROMETRIC_GAMMA': PSYCHROMETRIC_GAMMA}
-    # )
-
-
-# TODO: Convert from expression
 def LEc(Rnc, fwet, fg, fT, fM, epsilon):
     """Canopy transpiration [W m-2]
 
     Parameters
     ----------
-    Rnc : ee.Image
+    Rnc : ee.Image, ee.Number
         Net radiation of the canopy [W m-2]
     fwet : ee.Image, ee.Number
         Relative surface wetness [0-1]
@@ -603,40 +337,26 @@ def LEc(Rnc, fwet, fg, fT, fM, epsilon):
     -------
     ee.Image
     """
-    # LEc = (
-    #     fwet.multiply(-1).add(1).multiply(PT_ALPHA).multiply(epsilon)
-    #     .multiply(fg).multiply(fT).multiply(fM).multiply(Rnc)
-    # )
-    LEc = Rnc.expression(
-        'PT_ALPHA * (1 - fwet) * fg * fT * fM * epsilon * Rnc',
-        {
-            'PT_ALPHA': PT_ALPHA,
-            'fwet': fwet,
-            'fg': fg,
-            'fT': fT,
-            'fM': fM,
-            'epsilon': epsilon,
-            'Rnc': Rnc,
-        }
+    return (
+        Rnc.multiply(fwet.multiply(-1).add(1)).multiply(PT_ALPHA)
+        .multiply(epsilon).multiply(fg).multiply(fT).multiply(fM)
+        .max(0)
     )
-
-    # # TODO: Convert this section if necessary
-    # # CGM - Why would LEs be missing or nodata?  Is this step necessary?
-    # # replace missing canopy transpiration with zero
-    # LEc = LEc.updateMask(0)
-    # LEc = np.where(np.isnan(LEc), 0, LEc)
-
-    # floor canopy transpiration at zero
-    return LEc.max(0)
+    # return Rnc.expression(
+    #     'PT_ALPHA * (1 - fwet) * fg * fT * fM * epsilon * Rnc',
+    #     {
+    #         'PT_ALPHA': PT_ALPHA, 'fwet': fwet, 'fg': fg, 'fT': fT, 'fM': fM,
+    #         'epsilon': epsilon, 'Rnc': Rnc,
+    #     }
+    # ).max(0)
 
 
-# TODO: Convert from expression
 def LEs(Rns, G, fwet, fSM, epsilon):
     """Soil evaporation [W m-2]
 
     Parameters
     ----------
-    Rns : ee.Image
+    Rns : ee.Image, ee.Number
         Net radiation of the soil [W m-2]
     G : ee.Image, ee.Number
         Instantaneous soil heat flux [W m-2]
@@ -651,17 +371,17 @@ def LEs(Rns, G, fwet, fSM, epsilon):
     -------
     ee.Image
     """
-    return Rns.expression(
-        '(fwet + fSM * (1 - fwet)) * PT_ALPHA * epsilon * (Rns - G)',
-        {
-            'fwet': fwet,
-            'fSM': fSM,
-            'PT_ALPHA': PT_ALPHA,
-            'epsilon': epsilon,
-            'Rns': Rns,
-            'G': G,
-        }
-    ).max(0)
+    return (
+        Rns.subtract(G).multiply(epsilon).multiply(PT_ALPHA)
+        .multiply(fwet.multiply(-1).add(1).multiply(fSM).add(fwet))
+    )
+    # return Rns.expression(
+    #     '(fwet + fSM * (1 - fwet)) * PT_ALPHA * epsilon * (Rns - G)',
+    #     {
+    #         'fwet': fwet, 'fSM': fSM, 'PT_ALPHA': PT_ALPHA, 'epsilon': epsilon,
+    #         'Rns': Rns, 'G': G,
+    #     }
+    # ).max(0)
 
 
 def LEi(Rnc, fwet, epsilon):
@@ -723,7 +443,6 @@ def EF(LE, Rn, G):
     ee.Image
     """
     return LE.divide(Rn.subtract(G))
-    return LE.expression('LE / (Rn - G)', {'LE': LE, 'Rn': Rn, 'G': G})
 
 
 def LEd(EF, Rnd):
@@ -760,10 +479,6 @@ def PET(Rn, G, epsilon):
     ee.Image
     """
     return Rn.subtract(G).multiply(epsilon).multiply(PT_ALPHA)
-    return Rn.expression(
-        'PT_ALPHA * epsilon * (Rn - G)',
-        {'PT_ALPHA': PT_ALPHA, 'epsilon': epsilon, 'Rn': Rn, 'G': G}
-    )
 
 
 def ET(LEd, daylight_hours):
