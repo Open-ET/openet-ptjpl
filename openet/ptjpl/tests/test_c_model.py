@@ -3,7 +3,7 @@ from datetime import datetime, UTC
 import ee
 import pytest
 
-import openet.ptjpl.ptjpl as model
+import openet.ptjpl.model as model
 import openet.ptjpl.utils as utils
 # TODO: import utils from openet.core
 # import openet.core.utils as utils
@@ -27,7 +27,9 @@ SCENE_DATE = SCENE_DT.strftime('%Y-%m-%d')
     ]
 )
 def test_SWout(SWin, albedo, expected, tol=0.0001):
-    output = utils.getinfo(model.SWout(SWin=ee.Number(SWin), albedo=ee.Number(albedo)))
+    output = utils.getinfo(model.SWout(
+        SWin=ee.Number(SWin), albedo=ee.Number(albedo)
+    ))
     assert abs(output - expected) <= tol
 
 
@@ -42,9 +44,9 @@ def test_SWout(SWin, albedo, expected, tol=0.0001):
     ]
 )
 def test_LWin(Ta_K, Ea_Pa, expected, tol=1):
-    output = utils.constant_image_value(
-        model.LWin(Ta_K=ee.Image.constant(Ta_K), Ea_Pa=ee.Image.constant(Ea_Pa))
-    )
+    output = utils.constant_image_value(model.LWin(
+        Ta_K=ee.Image.constant(Ta_K), Ea_Pa=ee.Image.constant(Ea_Pa)
+    ))
     assert abs(output['constant'] - expected) <= tol
 
 
@@ -59,10 +61,8 @@ def test_LWin(Ta_K, Ea_Pa, expected, tol=1):
     ]
 )
 def test_LWout(LST, emissivity, expected, tol=1):
-    output = utils.constant_image_value(
-        model.LWout(LST=ee.Image.constant(LST), emissivity=emissivity)
-    )
-    assert abs(output['constant'] - expected) <= tol
+    output = utils.getinfo(model.LWout(LST=ee.Number(LST), emissivity=emissivity))
+    assert abs(output - expected) <= tol
 
 
 @pytest.mark.parametrize(
@@ -100,9 +100,9 @@ def test_LWnet(LWin, LWout, expected, tol=1):
     ]
 )
 def test_Rn(SWin, SWout, LWin, LWout, expected, tol=1):
-    output = utils.getinfo(
-        model.Rn(SWin=ee.Number(SWin), SWout=SWout, LWin=ee.Number(LWin), LWout=LWout)
-    )
+    output = utils.getinfo(model.Rn(
+        SWin=ee.Number(SWin), SWout=SWout, LWin=ee.Number(LWin), LWout=LWout
+    ))
     assert abs(output - expected) <= tol
 
 
@@ -115,14 +115,12 @@ def test_Rn(SWin, SWout, LWin, LWout, expected, tol=1):
     ]
 )
 def test_Rnd(Rn, hour_of_day, sunrise_hour, daylight_hours, expected, tol=1):
-    output = utils.getinfo(
-        model.Rnd(
-            Rn=ee.Number(Rn),
-            hour_of_day=ee.Number(hour_of_day),
-            sunrise_hour=ee.Number(sunrise_hour),
-            daylight_hours=ee.Number(daylight_hours),
-        )
-    )
+    output = utils.getinfo(model.Rnd(
+        Rn=ee.Number(Rn),
+        hour_of_day=ee.Number(hour_of_day),
+        sunrise_hour=ee.Number(sunrise_hour),
+        daylight_hours=ee.Number(daylight_hours),
+    ))
     assert abs(output - expected) <= tol
 
 
@@ -137,11 +135,11 @@ def test_Rnd(Rn, hour_of_day, sunrise_hour, daylight_hours, expected, tol=1):
     ]
 )
 def test_Rns(Rn, LAI, water_mask, expected, tol=1):
-    output = utils.constant_image_value(
-        model.Rns(
-            Rn=ee.Image.constant(Rn), LAI=ee.Image.constant(LAI),
-            water_mask=ee.Image.constant(water_mask))
-    )
+    output = utils.constant_image_value(model.Rns(
+        Rn=ee.Image.constant(Rn),
+        LAI=ee.Image.constant(LAI),
+        water_mask=ee.Image.constant(water_mask),
+    ))
     if expected is None:
         assert output['constant'] is None
     else:
@@ -157,14 +155,12 @@ def test_Rns(Rn, LAI, water_mask, expected, tol=1):
     ]
 )
 def test_Rnc(Rn, Rns, water_mask, expected, tol=1):
-    output = utils.constant_image_value(
-        model.Rnc(
-            Rn=ee.Image.constant(Rn),
-            # This assumes values of 0 are water pixels that should be masked
-            Rns=ee.Image.constant(Rns).selfMask(),
-            water_mask=ee.Image.constant(water_mask),
-        )
-    )
+    output = utils.constant_image_value(model.Rnc(
+        Rn=ee.Image.constant(Rn),
+        # This assumes values of 0 are water pixels that should be masked
+        Rns=ee.Image.constant(Rns).selfMask(),
+        water_mask=ee.Image.constant(water_mask),
+    ))
     if expected is None:
         assert output['constant'] is None
     else:
@@ -186,16 +182,14 @@ def test_Rnc(Rn, Rns, water_mask, expected, tol=1):
     ]
 )
 def test_W(WST, Td_C, U, SWnet, Rn, water_mask, expected, tol=1):
-    output = utils.constant_image_value(
-        model.W(
-            WST=ee.Image.constant(WST),
-            Td_C=ee.Image.constant(Td_C),
-            U=ee.Image.constant(U),
-            SWnet=ee.Image.constant(SWnet),
-            Rn=ee.Image.constant(Rn),
-            water_mask=ee.Image.constant(water_mask),
-        )
-    )
+    output = utils.constant_image_value(model.W(
+        WST=ee.Image.constant(WST),
+        Td_C=ee.Image.constant(Td_C),
+        U=ee.Image.constant(U),
+        SWnet=ee.Image.constant(SWnet),
+        Rn=ee.Image.constant(Rn),
+        water_mask=ee.Image.constant(water_mask),
+    ))
     if expected is None:
         assert output['constant'] is None
     else:
@@ -203,7 +197,7 @@ def test_W(WST, Td_C, U, SWnet, Rn, water_mask, expected, tol=1):
 
 
 @pytest.mark.parametrize(
-    'Rn, Rns, fipar, W, water_mask, expected',
+    'Rn, Rns, fIPAR, W, water_mask, expected',
     [
         [775, 125, 0.8, 0.0, 0, 44],
         [525, 475, 0.1, 0.0, 0, 151],
@@ -212,17 +206,15 @@ def test_W(WST, Td_C, U, SWnet, Rn, water_mask, expected, tol=1):
         [500, 100, 0.0, 0, 0, 35],
     ]
 )
-def test_G(Rn, Rns, fipar, W, water_mask, expected, tol=1):
-    output = utils.constant_image_value(
-        model.G(
-            Rn=ee.Image.constant(Rn),
-            # This assumes values of 0 are water pixels that should be masked
-            Rns=ee.Image.constant(Rns).selfMask(),
-            fIPAR=ee.Number(fipar),
-            W=ee.Image.constant(W),
-            water_mask=ee.Image.constant(water_mask),
-        )
-    )
+def test_G(Rn, Rns, fIPAR, W, water_mask, expected, tol=1):
+    output = utils.constant_image_value(model.G(
+        Rn=ee.Image.constant(Rn),
+        # This assumes values of 0 are water pixels that should be masked
+        Rns=ee.Image.constant(Rns).selfMask(),
+        fIPAR=ee.Number(fIPAR),
+        W=ee.Image.constant(W),
+        water_mask=ee.Image.constant(water_mask),
+    ))
     assert abs(output['constant'] - expected) <= tol
 
 
@@ -234,9 +226,9 @@ def test_G(Rn, Rns, fipar, W, water_mask, expected, tol=1):
     ]
 )
 def test_LEc(fwet, fg, fT, fM, epsilon, Rnc, expected, tol=1):
-    output = utils.getinfo(
-        model.LEc(Rnc=ee.Number(Rnc), fwet=ee.Number(fwet), fg=fg, fT=fT, fM=fM, epsilon=epsilon)
-    )
+    output = utils.getinfo(model.LEc(
+        Rnc=ee.Number(Rnc), fwet=ee.Number(fwet), fg=fg, fT=fT, fM=fM, epsilon=epsilon
+    ))
     assert abs(output - expected) <= tol
 
 
@@ -248,9 +240,9 @@ def test_LEc(fwet, fg, fT, fM, epsilon, Rnc, expected, tol=1):
     ]
 )
 def test_LEs(Rns, G, fwet, fSM, epsilon, expected, tol=0.01):
-    output = utils.getinfo(
-        model.LEs(Rns=ee.Number(Rns), G=G, fwet=ee.Number(fwet), fSM=fSM, epsilon=epsilon)
-    )
+    output = utils.getinfo(model.LEs(
+        Rns=ee.Number(Rns), G=G, fwet=ee.Number(fwet), fSM=fSM, epsilon=epsilon
+    ))
     assert abs(output - expected) <= tol
 
 
@@ -262,7 +254,9 @@ def test_LEs(Rns, G, fwet, fSM, epsilon, expected, tol=0.01):
     ]
 )
 def test_LEi(Rnc, fwet, epsilon, expected, tol=0.01):
-    output = utils.getinfo(model.LEi(Rnc=ee.Number(Rnc), fwet=ee.Number(fwet), epsilon=epsilon))
+    output = utils.getinfo(model.LEi(
+        Rnc=ee.Number(Rnc), fwet=ee.Number(fwet), epsilon=epsilon
+    ))
     assert abs(output - expected) <= tol
 
 
@@ -275,7 +269,9 @@ def test_LEi(Rnc, fwet, epsilon, expected, tol=0.01):
     ]
 )
 def test_PET(Rn, G, epsilon, expected, tol=1):
-    output = utils.constant_image_value(model.PET(Rn=ee.Image.constant(Rn), G=G, epsilon=epsilon))
+    output = utils.constant_image_value(model.PET(
+        Rn=ee.Image.constant(Rn), G=G, epsilon=epsilon
+    ))
     assert abs(output['constant'] - expected) <= tol
 
 
@@ -288,13 +284,13 @@ def test_PET(Rn, G, epsilon, expected, tol=1):
     ]
 )
 def test_LE(LEc, LEs, LEi, PET, water_mask, expected, tol=0.1):
-    output = utils.constant_image_value(
-        model.LE(
-            LEc=ee.Image.constant(LEc), LEs=LEs, LEi=LEi,
-            PET=ee.Image.constant(PET),
-            water_mask=ee.Image.constant(water_mask),
-        )
-    )
+    output = utils.constant_image_value(model.LE(
+        LEc=ee.Image.constant(LEc),
+        LEs=LEs,
+        LEi=LEi,
+        PET=ee.Image.constant(PET),
+        water_mask=ee.Image.constant(water_mask),
+    ))
     assert abs(output['constant'] - expected) <= tol
 
 

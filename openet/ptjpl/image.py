@@ -6,8 +6,7 @@ import openet.ptjpl.daylight_hours
 import openet.ptjpl.landsat as landsat
 import openet.ptjpl.meteorology as meteorology
 import openet.ptjpl.vegetation as vegetation
-# TODO: Rename ptjpl.py to model.py
-import openet.ptjpl.ptjpl as ptjpl
+import openet.ptjpl.model as model
 import openet.ptjpl.utils as utils
 
 DOWNSAMPLE_METHOD = "bilinear"
@@ -519,7 +518,7 @@ class Image:
     def SWout(self):
         """Instantaneous outgoing shortwave radiation [W m-2]"""
         return (
-            ptjpl.SWout(SWin=self.SWin, albedo=self.albedo)
+            model.SWout(SWin=self.SWin, albedo=self.albedo)
             .rename(['SWout']).set(self._properties)
         )
 
@@ -527,7 +526,7 @@ class Image:
     def SWnet(self):
         """Instantaneous outgoing shortwave radiation [W m-2]"""
         return (
-            ptjpl.SWnet(SWin=self.SWin, SWout=self.SWout)
+            model.SWnet(SWin=self.SWin, SWout=self.SWout)
             .rename(['SWnet']).set(self._properties)
         )
 
@@ -554,7 +553,7 @@ class Image:
         elif self.lwin_source.upper() in ['COMPUTED']:
             # Compute incoming longwave from the air temperature and vapor pressure
             lwin_img = (
-                ptjpl.LWin(Ta_K=self.Ta_K, Ea_Pa=self.Ea_Pa)
+                model.LWin(Ta_K=self.Ta_K, Ea_Pa=self.Ea_Pa)
                 .rename(['LWin']).set(self._properties)
             )
         elif self.lwin_source.upper() in ERA5LAND_COLLECTIONS:
@@ -582,7 +581,7 @@ class Image:
     def LWout(self):
         """Instantaneous outgoing longwave radiation [W m-2]"""
         return (
-            ptjpl.LWout(LST=self.LST, emissivity=self.emissivity)
+            model.LWout(LST=self.LST, emissivity=self.emissivity)
             .rename(['LWout']).set(self._properties)
         )
 
@@ -590,7 +589,7 @@ class Image:
     def LWnet(self):
         """Instantaneous net longwave radiation [W m-2]"""
         return (
-            ptjpl.LWnet(LWin=self.LWin, LWout=self.LWout)
+            model.LWnet(LWin=self.LWin, LWout=self.LWout)
             .rename(['LWnet']).set(self._properties)
         )
 
@@ -598,7 +597,7 @@ class Image:
     def Rn(self):
         """Instantaneous net radiation [W m-2]"""
         return (
-            ptjpl.Rn(SWin=self.SWin, SWout=self.SWout, LWin=self.LWin, LWout=self.LWout)
+            model.Rn(SWin=self.SWin, SWout=self.SWout, LWin=self.LWin, LWout=self.LWout)
             .rename(['Rn']).set(self._properties)
         )
 
@@ -606,7 +605,7 @@ class Image:
     def Rnd(self):
         """Daily average net radiation"""
         return (
-            ptjpl.Rnd(
+            model.Rnd(
                 Rn=self.Rn,
                 hour_of_day=self.hour_solar,
                 sunrise_hour=self.sunrise_hour,
@@ -619,7 +618,7 @@ class Image:
     def Rns(self):
         """Net radiation to the soil [W m-2]"""
         return (
-            ptjpl.Rns(Rn=self.Rn, LAI=self.LAI, water_mask=self.water_mask)
+            model.Rns(Rn=self.Rn, LAI=self.LAI, water_mask=self.water_mask)
             .rename(['Rns']).set(self._properties)
         )
 
@@ -627,7 +626,7 @@ class Image:
     def Rnc(self):
         """Net radiation to the canopy [W m-2]"""
         return (
-            ptjpl.Rnc(Rn=self.Rn, Rns=self.Rns, water_mask=self.water_mask)
+            model.Rnc(Rn=self.Rn, Rns=self.Rns, water_mask=self.water_mask)
             .rename(['Rnc']).set(self._properties)
         )
 
@@ -694,7 +693,7 @@ class Image:
     def W(self):
         """Instantaneous water heat flux [W m-2]"""
         return (
-            ptjpl.W(
+            model.W(
                 WST=self.ST_C,
                 Td_C=self.Td_C,
                 U=self.U,
@@ -708,7 +707,7 @@ class Image:
     @lazy_property
     def G(self):
         """Instantaneous soil heat flux [W m-2]"""
-        G = ptjpl.G(
+        G = model.G(
             Rn=self.Rn, fIPAR=self.fIPAR, Rns=self.Rns, W=self.W, water_mask=self.water_mask
         )
         # G = G.where(self.water_mask, self.W)
@@ -775,7 +774,7 @@ class Image:
     def LEc(self):
         """Instantaneous canopy transpiration [W m-2]"""
         return (
-            ptjpl.LEc(
+            model.LEc(
                 Rnc=self.Rnc,
                 fwet=self.fwet,
                 fg=self.fg,
@@ -790,7 +789,7 @@ class Image:
     def LEi(self):
         """Instantaneous interception evaporation [W m-2]"""
         return (
-            ptjpl.LEi(Rnc=self.Rnc, fwet=self.fwet, epsilon=self.epsilon)
+            model.LEi(Rnc=self.Rnc, fwet=self.fwet, epsilon=self.epsilon)
             .rename(['LEi']).set(self._properties)
         )
 
@@ -798,7 +797,7 @@ class Image:
     def LEs(self):
         """Instantaneous soil evaporation [W m-2]"""
         return (
-            ptjpl.LEs(
+            model.LEs(
                 Rns=self.Rns,
                 G=self.G,
                 fwet=self.fwet,
@@ -812,7 +811,7 @@ class Image:
     def LE(self):
         """Instantaneous latent heat flux [W m-2]"""
         return (
-            ptjpl.LE(
+            model.LE(
                 LEc=self.LEc,
                 LEi=self.LEi,
                 LEs=self.LEs,
@@ -826,27 +825,27 @@ class Image:
     def EF(self):
         """Evaporative fraction"""
         return (
-            ptjpl.EF(LE=self.LE, Rn=self.Rn, G=self.G)
+            model.EF(LE=self.LE, Rn=self.Rn, G=self.G)
             .rename(['EF']).set(self._properties)
         )
 
     @lazy_property
     def LEd(self):
         """Daily latent heat flux"""
-        return ptjpl.LEd(EF=self.EF, Rnd=self.Rnd).rename(['LEd']).set(self._properties)
+        return model.LEd(EF=self.EF, Rnd=self.Rnd).rename(['LEd']).set(self._properties)
 
     @lazy_property
     def PET(self):
         """Potential instantaneous latent heat flux [W m-2]"""
         return (
-            ptjpl.PET(Rn=self.Rn, G=self.G, epsilon=self.epsilon)
+            model.PET(Rn=self.Rn, G=self.G, epsilon=self.epsilon)
             .rename(['PET']).set(self._properties)
         )
 
     @lazy_property
     def ET(self):
         """Actual evapotranspiration [mm day-1]"""
-        et_img = ptjpl.ET(LEd=self.LEd, daylight_hours=self.daylight_hours)
+        et_img = model.ET(LEd=self.LEd, daylight_hours=self.daylight_hours)
 
         if self.crop_pm_adjust_flag:
             et_img = et_img.multiply(self.crop_pm_adjust)
@@ -856,7 +855,7 @@ class Image:
     @lazy_property
     def ESI(self):
         """Ratio of instantaneous latent heat flux to potential latent heat flux"""
-        return ptjpl.ESI(LE=self.LE, PET=self.PET).rename(['ESI']).set(self._properties)
+        return model.ESI(LE=self.LE, PET=self.PET).rename(['ESI']).set(self._properties)
 
     @lazy_property
     def ea(self):
