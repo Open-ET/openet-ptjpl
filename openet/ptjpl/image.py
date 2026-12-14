@@ -410,7 +410,7 @@ class Image:
     def mask(self):
         """Mask of all active pixels (based on the final et)"""
         return (
-            self.et.multiply(0).add(1).updateMask(1)
+            self.et.multiply(0).add(1).uint8().updateMask(1)
             .rename(['mask']).set(self._properties).uint8()
         )
 

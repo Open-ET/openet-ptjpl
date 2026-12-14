@@ -11,6 +11,7 @@ from . import utils
 
 RESAMPLE_METHODS = ['nearest', 'bilinear', 'bicubic']
 
+
 def from_scene_et_fraction(
         scene_coll,
         start_date,
@@ -110,12 +111,11 @@ def from_scene_et_fraction(
     elif interp_method.lower() not in ['linear']:
         raise ValueError(f'unsupported interp_method: {interp_method}')
 
-    if ((type(interp_days) is str or type(interp_days) is float) and
-            utils.is_number(interp_days)):
+    try:
         interp_days = int(interp_days)
-    elif not type(interp_days) is int:
-        raise TypeError('interp_days must be an integer')
-    elif interp_days <= 0:
+    except (TypeError, ValueError) as e:
+        raise TypeError('interp_days must be an integer') from e
+    if interp_days <= 0:
         raise ValueError('interp_days must be a positive integer')
 
     if not variables:
@@ -195,7 +195,7 @@ def from_scene_et_fraction(
     else:
         raise ValueError('et_reference_source or et_reference_band were not set')
 
-    if type(et_reference_source) is str:
+    if isinstance(et_reference_source, str):
         # Assume a string source is a single image collection ID
         #   not a list of collection IDs or ee.ImageCollection
         daily_et_ref_coll = (
@@ -205,7 +205,7 @@ def from_scene_et_fraction(
         )
     # elif isinstance(et_reference_source, computedobject.ComputedObject):
     #     # Interpret computed objects as image collections
-    #     daily_et_reference_coll = (
+    #     daily_et_ref_coll = (
     #         et_reference_source
     #         .filterDate(start_date, end_date)
     #         .select([et_reference_band], ['et_reference'])
@@ -224,22 +224,12 @@ def from_scene_et_fraction(
         daily_et_ref_coll = daily_et_ref_coll.map(et_reference_adjust)
 
     # Initialize variable list to only variables that can be interpolated
-    interp_vars = ['et_fraction', 'ndvi']
-    interp_vars = list(set(interp_vars) & set(variables))
-
-    # To return ET, the ETf must be interpolated
-    if ('et' in variables) and ('et_fraction' not in interp_vars):
-        interp_vars = interp_vars + ['et_fraction']
-
-    # With the current interpolate.daily() function,
-    #   something has to be interpolated in order to return et_reference
-    if ('et_reference' in variables) and ('et_fraction' not in interp_vars):
-        interp_vars = interp_vars + ['et_fraction']
-
-    # To compute the daily count, the ETf must be interpolated
-    # We may want to add support for computing daily_count when interpolating NDVI
-    if ('daily_count' in variables) and ('et_fraction' not in interp_vars):
-        interp_vars = interp_vars + ['et_fraction']
+    # ET fraction must be interpolated to return
+    interp_vars = []
+    if any(v in variables for v in ('et', 'et_fraction', 'et_reference', 'daily_count')):
+        interp_vars.append('et_fraction')
+    if 'ndvi' in variables:
+        interp_vars.append('ndvi')
 
     # TODO: Look into implementing et_fraction clamping here
     #   (similar to et_actual below)
@@ -256,25 +246,22 @@ def from_scene_et_fraction(
         The time image must be the 0 UTC time
 
         """
-        mask_img = (
-            img.select(['et_fraction']).multiply(0).add(1).updateMask(1).uint8().rename(['mask'])
-        )
+        mask_img = img.select([interp_vars[0]]).multiply(0).add(1).updateMask(1).uint8()
         time_img = (
-            img.select(['et_fraction']).double().multiply(0)
-            .add(utils.date_to_time_0utc(ee.Date(img.get('system:time_start'))))
-            .rename(['time'])
+            img.select([interp_vars[0]]).double().multiply(0)
+            .add(utils.date_0utc(ee.Date(img.get('system:time_start'))).millis())
         )
 
         # Set the default scale factor to 1 if the image does not have the property
         scale_factor = (
-            ee.Dictionary({'scale_factor': img.get('scale_factor_et_fraction')})
+            ee.Dictionary({'scale_factor': img.get(f'scale_factor_{interp_vars[0]}')})
             .combine({'scale_factor': 1.0}, overwrite=False)
         )
 
         return (
             img.select(interp_vars)
             .double().multiply(ee.Number(scale_factor.get('scale_factor')))
-            .addBands([mask_img, time_img])
+            .addBands([mask_img.rename(['mask']), time_img.rename(['time'])])
             .set({
                 'system:time_start': ee.Number(img.get('system:time_start')),
                 'system:index': ee.String(img.get('system:index')),
@@ -285,16 +272,13 @@ def from_scene_et_fraction(
     #   This probably isn't needed since scene_coll was built to this range
     # Then add the time and mask bands needed for interpolation
     scene_coll = ee.ImageCollection(
-        scene_coll.filterDate(interp_start_date, interp_end_date)
-        .map(interpolate_prep)
+        scene_coll.filterDate(interp_start_date, interp_end_date).map(interpolate_prep)
     )
 
     # For scene count, compute the composite/mosaic image for the mask band only
     if ('scene_count' in variables) or ('count' in variables):
         aggregate_coll = openet.core.interpolate.aggregate_to_daily(
-            image_coll=scene_coll.select(['mask']),
-            start_date=start_date,
-            end_date=end_date,
+            image_coll=scene_coll.select(['mask']), start_date=start_date, end_date=end_date,
         )
 
         # The following is needed because the aggregate collection can be
@@ -309,6 +293,7 @@ def from_scene_et_fraction(
 
     # Interpolate to a daily time step
     # The time band is needed for interpolation
+    # The resample_method parameter is not needed if compute_product=False
     daily_coll = openet.core.interpolate.daily(
         target_coll=daily_et_ref_coll,
         source_coll=scene_coll.select(interp_vars + ['time']),
@@ -316,35 +301,37 @@ def from_scene_et_fraction(
         interp_days=interp_days,
         use_joins=use_joins,
         compute_product=False,
+        # resample_method=interp_resample,
     )
 
-    # The interpolate.daily() function can/will return the product of
-    # the source and target image named as "{source_band}_1".
-    # The problem with this approach is that it will drop any other bands
-    # that are being interpolated (such as the ndvi).
+    # # The interpolate.daily() function can return the product of
+    # #   the source and target image (named as "{source_band}_1")
+    # #   if compute_project=True.
+    # # The problem with this approach is that it will drop any other bands
+    # #   that are being interpolated (such as the ndvi).
+    # # Instead, et is being computed below in a separate map call
     # daily_coll = daily_coll.select(['et_fraction_1'], ['et'])
 
     # Compute ET from ETf and ETr (if necessary)
     # This isn't needed if compute_product=True in daily() and band is renamed
-    # The check for et_fraction is needed since it is back computed from ET and ETr
-    # if 'et' in variables or 'et_fraction' in variables:
-    def compute_et(img):
-        """This function assumes ETf and ETr bands are present in the image"""
-        # Apply any resampling to the reference ET image before computing ET
-        et_reference_img = img.select(['et_reference'])
-        if et_reference_resample and (et_reference_resample in ['bilinear', 'bicubic']):
-            et_reference_img = et_reference_img.resample(et_reference_resample)
+    if ('et' in variables) or ('et_fraction' in variables):
+        def compute_et(img):
+            """This function assumes ETf and ETr bands are present in the image"""
+            # Apply any resampling to the reference ET image before computing ET
+            et_reference_img = img.select(['et_reference'])
+            if et_reference_resample and (et_reference_resample in ['bilinear', 'bicubic']):
+                et_reference_img = et_reference_img.resample(et_reference_resample)
 
-        et_img = img.select(['et_fraction']).multiply(et_reference_img)
+            et_img = img.select(['et_fraction']).multiply(et_reference_img)
 
-        return img.addBands(et_img.double().rename('et'))
+            return img.addBands(et_img.double().rename('et'))
 
-    daily_coll = daily_coll.map(compute_et)
+        daily_coll = daily_coll.map(compute_et)
 
     # This function is being declared here to avoid passing in all the common parameters
-    #   such as: daily_coll, daily_et_ref_coll, interp_properties, variables, etc.
+    #   such as: daily_coll, daily_et_ref_coll, variables, etc.
     # Long term it should probably be declared outside of this function
-    #   so it can be called directly and tested separately
+    #   so it can be called directly and tested separately, or read from openet-core
     def aggregate_image(agg_start_date, agg_end_date, date_format):
         """Aggregate the daily images within the target date range
 
@@ -369,10 +356,10 @@ def from_scene_et_fraction(
             et_img = daily_coll.filterDate(agg_start_date, agg_end_date).select(['et']).sum()
 
         if ('et_reference' in variables) or ('et_fraction' in variables):
-            eto_img = (
-                daily_et_ref_coll.filterDate(agg_start_date, agg_end_date)
-                .select(['et_reference']).sum()
-            )
+            # Get the reference ET image from the reference ET collection,
+            #   not the interpolated collection
+            eto_img = daily_et_ref_coll.filterDate(agg_start_date, agg_end_date).sum()
+
             if et_reference_resample and (et_reference_resample in ['bilinear', 'bicubic']):
                 eto_img = (
                     eto_img.setDefaultProjection(daily_et_ref_coll.first().projection())
@@ -381,17 +368,25 @@ def from_scene_et_fraction(
 
         # Count the number of interpolated/aggregated values
         # Mask pixels that do not have a full aggregation count for the start/end
-        # Use "et" band so that count is a function of ET and reference ET
-        if ('et' in variables) or ('et_fraction' in variables):
-            aggregation_band = 'et'
+        # Default to using "et" band so that count is a function of ET and reference ET
+        #   but fall back on reference ET collection or NDVI band if needed
+        if ('et' in variables) or ('et_fraction' in variables) or ('daily_count' in variables):
+            aggregation_count_img = (
+                daily_coll.filterDate(agg_start_date, agg_end_date)
+                .select(['et']).reduce(ee.Reducer.count())
+            )
+        elif 'et_reference' in variables:
+            aggregation_count_img = (
+                daily_et_ref_coll.filterDate(agg_start_date, agg_end_date)
+                .reduce(ee.Reducer.count())
+            )
         elif 'ndvi' in variables:
-            aggregation_band = 'ndvi'
+            aggregation_count_img = (
+                daily_coll.filterDate(agg_start_date, agg_end_date)
+                .select(['ndvi']).reduce(ee.Reducer.count())
+            )
         else:
-            raise ValueError('no supported aggregation band')
-        aggregation_count_img = (
-            daily_coll.filterDate(agg_start_date, agg_end_date)
-            .select([aggregation_band]).reduce(ee.Reducer.count())
-        )
+            raise ValueError('no supported aggregation band for computing daily count')
 
         image_list = []
         if 'et' in variables:
@@ -411,8 +406,7 @@ def from_scene_et_fraction(
         if ('scene_count' in variables) or ('count' in variables):
             scene_count_img = (
                 aggregate_coll.filterDate(agg_start_date, agg_end_date)
-                .select(['mask']).reduce(ee.Reducer.sum()).rename('count')
-                .uint8()
+                .select(['mask']).reduce(ee.Reducer.sum()).rename('count').uint8()
             )
             image_list.append(scene_count_img)
         if 'daily_count' in variables:
@@ -423,14 +417,16 @@ def from_scene_et_fraction(
         if mask_partial_aggregations:
             aggregation_days = ee.Date(agg_end_date).difference(ee.Date(agg_start_date), 'day')
             aggregation_count_mask = aggregation_count_img.gte(aggregation_days.subtract(1))
+            # aggregation_count_mask = aggregation_count_img.gte(aggregation_days)
             output_img = output_img.updateMask(aggregation_count_mask)
 
         return (
             output_img
             .set({
                 'system:index': ee.Date(agg_start_date).format(date_format),
-                'system:time_start': ee.Date(agg_start_date).millis()
+                'system:time_start': ee.Date(agg_start_date).millis(),
             })
+            # .set(interp_properties)
         )
 
     # Combine input, interpolated, and derived values
@@ -442,7 +438,7 @@ def from_scene_et_fraction(
             date_format='YYYYMMdd',
         ))
     elif t_interval.lower() == 'daily':
-        def agg_daily(daily_img):
+        def aggregate_daily(daily_img):
             # TODO: Double check that this time_start is a 0 UTC time.
             # It should be since it is coming from the interpolate source
             #   collection, but what if source is GRIDMET (+6 UTC)?
@@ -453,7 +449,7 @@ def from_scene_et_fraction(
                 agg_end_date=ee.Date(agg_start_date).advance(1, 'day'),
                 date_format='YYYYMMdd',
             )
-        return ee.ImageCollection(daily_coll.map(agg_daily))
+        return ee.ImageCollection(daily_coll.map(aggregate_daily))
     elif t_interval.lower() == 'monthly':
         def month_gen(iter_start_dt, iter_end_dt):
             iter_dt = iter_start_dt
@@ -461,13 +457,15 @@ def from_scene_et_fraction(
             while iter_dt < iter_end_dt:
                 yield iter_dt.strftime('%Y-%m-%d')
                 iter_dt += relativedelta(months=+1)
-        def agg_monthly(agg_start_date):
+        def aggregate_monthly(agg_start_date):
             return aggregate_image(
                 agg_start_date=agg_start_date,
                 agg_end_date=ee.Date(agg_start_date).advance(1, 'month'),
                 date_format='YYYYMM',
             )
-        return ee.ImageCollection(ee.List(list(month_gen(start_dt, end_dt))).map(agg_monthly))
+        return ee.ImageCollection(
+            ee.List(list(month_gen(start_dt, end_dt))).map(aggregate_monthly)
+        )
     else:
         raise ValueError(f'unsupported t_interval: {t_interval}')
 
@@ -580,12 +578,11 @@ def from_scene_et_actual(
     elif interp_method.lower() not in ['linear']:
         raise ValueError(f'unsupported interp_method: {interp_method}')
 
-    if ((type(interp_days) is str or type(interp_days) is float) and
-            utils.is_number(interp_days)):
+    try:
         interp_days = int(interp_days)
-    elif not type(interp_days) is int:
-        raise TypeError('interp_days must be an integer')
-    elif interp_days <= 0:
+    except (TypeError, ValueError) as e:
+        raise TypeError('interp_days must be an integer') from e
+    if interp_days <= 0:
         raise ValueError('interp_days must be a positive integer')
 
     if not variables:
@@ -604,7 +601,7 @@ def from_scene_et_actual(
     end_date = end_dt.strftime('%Y-%m-%d')
 
     # The start/end date for the interpolation include more days
-    # (+/- interp_days) than are included in the ETr collection
+    # (+/- interp_days) than are included in the reference ET collection
     interp_start_dt = start_dt - timedelta(days=interp_days)
     interp_end_dt = end_dt + timedelta(days=interp_days)
     interp_start_date = interp_start_dt.date().isoformat()
@@ -620,7 +617,6 @@ def from_scene_et_actual(
         interp_resample = interp_args['interp_resample'].lower()
     else:
         interp_resample = 'nearest'
-        logging.debug('interp_resample was not set, default to nearest')
     if interp_resample and (interp_resample not in RESAMPLE_METHODS):
         raise ValueError(f'unsupported interp_resample: {interp_resample}')
 
@@ -685,7 +681,7 @@ def from_scene_et_actual(
         else:
             raise ValueError('et_reference_source or et_reference_band were not set')
 
-        if type(et_reference_source) is str:
+        if isinstance(et_reference_source, str):
             # Assume a string source is a single image collection ID
             #   not a list of collection IDs or ee.ImageCollection
             daily_et_ref_coll = (
@@ -695,7 +691,7 @@ def from_scene_et_actual(
             )
         # elif isinstance(et_reference_source, computedobject.ComputedObject):
         #     # Interpret computed objects as image collections
-        #     daily_et_reference_coll = (
+        #     daily_et_ref_coll = (
         #         et_reference_source
         #         .filterDate(start_date,end_date)
         #         .select([et_reference_band], ['et_reference'])
@@ -715,15 +711,22 @@ def from_scene_et_actual(
 
     # Target collection needs to be filtered to the same date range as the
     #   scene collection in order to normalize the scenes.
-    # It will be filtered again to the start/end when it is sent into
-    #   interpolate.daily()
+    # It will be filtered again to the start/end when it is sent into interpolate.daily()
     daily_target_coll = (
         ee.ImageCollection(interp_args['interp_source'])
         .filterDate(interp_start_date, interp_end_date)
         .select([interp_args['interp_band']])
     )
 
-    ############
+    # Initialize variable list to only variables that can be interpolated
+    # Interpolating other variables (like NDVI) is not currently supported
+    interp_vars = ['et']
+    # interp_vars = []
+    # if any(v in variables for v in ('et', 'et_fraction', 'et_reference', 'daily_count')):
+    #     interp_vars.append('et')
+    # if 'ndvi' in variables:
+    #     interp_vars.append('ndvi')
+
     def interpolate_prep(img):
         """Prep WRS2 scene images for interpolation
 
@@ -736,38 +739,39 @@ def from_scene_et_actual(
         The time image must be the 0 UTC time
 
         """
-        mask_img = img.select(['et']).multiply(0).add(1).updateMask(1).uint8().rename('mask')
+        mask_img = img.select([interp_vars[0]]).multiply(0).add(1).updateMask(1).uint8()
         time_img = (
-            img.select(['et']).double().multiply(0)
-            .add(utils.date_to_time_0utc(ee.Date(img.get('system:time_start'))))
-            .rename('time')
+            img.select([interp_vars[0]]).double().multiply(0)
+            .add(utils.date_0utc(ee.Date(img.get('system:time_start'))).millis())
         )
 
         # Set the default scale factor to 1 if the image does not have the property
         scale_factor = (
-            ee.Dictionary({'scale_factor': img.get('scale_factor_et')})
+            ee.Dictionary({'scale_factor': img.get(f'scale_factor_{interp_vars[0]}')})
             .combine({'scale_factor': 1.0}, overwrite=False)
         )
 
         return (
-            img.select(['et'])
+            img.select([interp_vars[0]])
             .double().multiply(ee.Number(scale_factor.get('scale_factor')))
-            .addBands([mask_img, time_img])
+            .addBands([mask_img.rename('mask'), time_img.rename('time')])
             .set({
                 'system:time_start': ee.Number(img.get('system:time_start')),
                 'system:index': ee.String(img.get('system:index')),
             })
         )
 
-    scene_coll = scene_coll.map(interpolate_prep)
-    ###########
+    # Filter scene collection to the interpolation range
+    #   This probably isn't needed since scene_coll was built to this range
+    # Then add the time and mask bands needed for interpolation
+    scene_coll = ee.ImageCollection(
+        scene_coll.filterDate(interp_start_date, interp_end_date).map(interpolate_prep)
+    )
 
     # For scene count, compute the composite/mosaic image for the mask band only
     if ('scene_count' in variables) or ('count' in variables):
         aggregate_coll = openet.core.interpolate.aggregate_to_daily(
-            image_coll=scene_coll.select(['mask']),
-            start_date=start_date,
-            end_date=end_date,
+            image_coll=scene_coll.select(['mask']), start_date=start_date, end_date=end_date,
         )
 
         # The following is needed because the aggregate collection can be
@@ -799,10 +803,11 @@ def from_scene_et_actual(
                condition=prev_day_filter)
     )
 
+    # # Checking the variable list would be needed
+    # if ('et' in variables) or ('et_fraction' in variables):
     def normalize_et(img):
         target_img = ee.Image(img.get('target_img'))
 
-        # CGM - Resampling in this function caused weird artifacts in the output images
         if interp_resample and (interp_resample in ['bilinear', 'bicubic']):
             target_img = target_img.resample(interp_resample)
 
@@ -816,15 +821,15 @@ def from_scene_et_actual(
 
         return img.addBands([et_norm_img.double(), target_img.rename(['norm'])])
 
-    # The time band is always needed for interpolation
-    interp_vars = ['et'] + ['mask', 'time']
-
-    scene_coll = scene_coll.select(interp_vars).map(normalize_et)
+    scene_coll = scene_coll.select(interp_vars + ['time']).map(normalize_et)
+    interp_vars[interp_vars.index('et')] = 'et_norm'
 
     # Interpolate to a daily time step
+    # The time band is needed for interpolation
+    # The resample_method parameter is not needed if compute_product=False
     daily_coll = openet.core.interpolate.daily(
         target_coll=daily_target_coll.filterDate(start_date, end_date),
-        source_coll=scene_coll.select(['et_norm', 'time']),
+        source_coll=scene_coll.select(interp_vars + ['time']),
         interp_method=interp_method,
         interp_days=interp_days,
         use_joins=use_joins,
@@ -832,23 +837,33 @@ def from_scene_et_actual(
         resample_method=interp_resample,
     )
 
-    # The interpolate.daily() function is currently returning the product of
-    # the source and target image named as "{source_band}_1".
-    # This approach will not be valid if other bands are interpolated.
+    # The interpolate.daily() function can return the product of
+    #   the source and target image (named as "{source_band}_1")
+    #   if compute_project=True.
+    # The problem with this approach is that it will drop any other bands
+    #   that are being interpolated (such as the ndvi).
     daily_coll = daily_coll.select(['et_norm_1'], ['et'])
 
-    # Convert normalized ET back to ET
-    # This isn't needed if compute_product=True in daily() and band is renamed
-    # The check for et_fraction is needed since it is back computed from ET and ETr
-    # # if 'et' in variables or 'et_fraction' in variables:
-    # def compute_et(img):
-    #     """This function assumes ETr and ETf are present"""
-    #     et_img = img.select(['et_norm']).multiply(img.select(['et_reference']))
-    #     return img.addBands(et_img.double().rename('et'))
-    # daily_coll = daily_coll.map(compute_et)
+    # # This code block could be uncommented to support interpolating NDVI
+    # # Convert normalized ET back to ET
+    # # This isn't needed if compute_product=True in daily() and band is renamed
+    # # The check for et_fraction is needed since it is back computed from ET and ETr
+    # if ('et' in variables) or ('et_fraction' in variables):
+    #     def compute_et(img):
+    #         """This function assumes ETr and ETf are present"""
+    #         # Apply any resampling to the reference ET image before computing ET
+    #         target_img = img.select([interp_args['interp_band']])
+    #
+    #         if interp_resample and (interp_resample in ['bilinear', 'bicubic']):
+    #             target_img = target_img.resample(interp_resample)
+    #
+    #         et_img = img.select(['et_norm']).multiply(target_img)
+    #         return img.addBands(et_img.double().rename('et'))
+    #
+    #     daily_coll = daily_coll.map(compute_et)
 
     # This function is being declared here to avoid passing in all the common parameters
-    #   such as: daily_coll, daily_et_ref_coll, interp_properties, variables, etc.
+    #   such as: daily_coll, daily_et_ref_coll, variables, etc.
     # Long term it should probably be declared outside of this function
     #   so it can be called directly and tested separately
     def aggregate_image(agg_start_date, agg_end_date, date_format):
@@ -887,17 +902,25 @@ def from_scene_et_actual(
 
         # Count the number of interpolated/aggregated values
         # Mask pixels that do not have a full aggregation count for the start/end
-        # Use "et" band so that count is a function of ET and reference ET
-        if ('et' in variables) or ('et_fraction' in variables):
-            aggregation_band = 'et'
+        # Default to using "et" band so that count is a function of ET and reference ET
+        #   but fall back on reference ET collection or NDVI band if needed
+        if ('et' in variables) or ('et_fraction' in variables) or ('daily_count' in variables):
+            aggregation_count_img = (
+                daily_coll.filterDate(agg_start_date, agg_end_date)
+                .select(['et']).reduce(ee.Reducer.count())
+            )
+        elif 'et_reference' in variables:
+            aggregation_count_img = (
+                daily_et_ref_coll.filterDate(agg_start_date, agg_end_date)
+                .reduce(ee.Reducer.count())
+            )
         # elif 'ndvi' in variables:
-        #     aggregation_band = 'ndvi'
+        #     aggregation_count_img = (
+        #         daily_coll.filterDate(agg_start_date, agg_end_date)
+        #         .select(['ndvi']).reduce(ee.Reducer.count())
+        #     )
         else:
-            raise ValueError('no supported aggregation band')
-        aggregation_count_img = (
-            daily_coll.filterDate(agg_start_date, agg_end_date)
-            .select([aggregation_band]).reduce(ee.Reducer.count())
-        )
+            raise ValueError('no supported aggregation band for computing daily count')
 
         image_list = []
         if 'et' in variables:
@@ -917,8 +940,7 @@ def from_scene_et_actual(
         if ('scene_count' in variables) or ('count' in variables):
             scene_count_img = (
                 aggregate_coll.filterDate(agg_start_date, agg_end_date)
-                .select(['mask']).reduce(ee.Reducer.sum()).rename('count')
-                .uint8()
+                .select(['mask']).reduce(ee.Reducer.sum()).rename('count').uint8()
             )
             image_list.append(scene_count_img)
         if 'daily_count' in variables:
@@ -929,7 +951,7 @@ def from_scene_et_actual(
         if mask_partial_aggregations:
             aggregation_days = ee.Date(agg_end_date).difference(ee.Date(agg_start_date), 'day')
             aggregation_count_mask = aggregation_count_img.gte(aggregation_days.subtract(1))
-            # aggregation_count_mask = agg_count_img.gte(aggregation_days)
+            # aggregation_count_mask = aggregation_count_img.gte(aggregation_days)
             output_img = output_img.updateMask(aggregation_count_mask)
 
         return (
@@ -950,8 +972,8 @@ def from_scene_et_actual(
             date_format='YYYYMMdd',
         ))
     elif t_interval.lower() == 'daily':
-        def agg_daily(daily_img):
-            # TODO: Double check that this time_start is a 0 UTC time.
+        def aggregate_daily(daily_img):
+            # TODO: Double check that this time_start is a 0 UTC time
             # It should be since it is coming from the interpolate source
             #   collection, but what if source is GRIDMET (+6 UTC)?
             agg_start_date = ee.Date(daily_img.get('system:time_start'))
@@ -961,7 +983,7 @@ def from_scene_et_actual(
                 agg_end_date=ee.Date(agg_start_date).advance(1, 'day'),
                 date_format='YYYYMMdd',
             )
-        return ee.ImageCollection(daily_coll.map(agg_daily))
+        return ee.ImageCollection(daily_coll.map(aggregate_daily))
     elif t_interval.lower() == 'monthly':
         def month_gen(iter_start_dt, iter_end_dt):
             iter_dt = iter_start_dt
@@ -969,12 +991,14 @@ def from_scene_et_actual(
             while iter_dt < iter_end_dt:
                 yield iter_dt.strftime('%Y-%m-%d')
                 iter_dt += relativedelta(months=+1)
-        def agg_monthly(agg_start_date):
+        def aggregate_monthly(agg_start_date):
             return aggregate_image(
                 agg_start_date=agg_start_date,
                 agg_end_date=ee.Date(agg_start_date).advance(1, 'month'),
                 date_format='YYYYMM',
             )
-        return ee.ImageCollection(ee.List(list(month_gen(start_dt, end_dt))).map(agg_monthly))
+        return ee.ImageCollection(
+            ee.List(list(month_gen(start_dt, end_dt))).map(aggregate_monthly)
+        )
     else:
         raise ValueError(f'unsupported t_interval: {t_interval}')
