@@ -73,7 +73,7 @@ def default_image_args(
         floor_Topt=True,
         et_reference_source=15,
         et_reference_band='etr',
-        et_reference_factor=0.85,
+        et_reference_factor=1.0,
         et_reference_resample='nearest',
         crop_pm_adjust_flag=False,
         crop_pm_adjust_source=1,
@@ -140,7 +140,7 @@ def default_image_obj(
         floor_Topt=True,
         et_reference_source=15,
         et_reference_band='etr',
-        et_reference_factor=0.85,
+        et_reference_factor=1.0,
         et_reference_resample='nearest',
         crop_pm_adjust_flag=False,
         crop_pm_adjust_source=1,
@@ -199,13 +199,13 @@ def test_Image_init_default_parameters():
     assert m.windspeed_source == 'NLDAS2'
     assert m.topt_source == 'projects/openet/assets/ptjpl/ancillary/Topt_from_max_convolved'
     assert m.faparmax_source == 'projects/openet/assets/ptjpl/ancillary/fAPARmax'
+    assert m.floor_Topt is True
     # assert m.et_reference_source is None
     # assert m.et_reference_band is None
     # assert m.et_reference_factor is None
-    # assert m.et_reference_factor is None
+    # assert m.et_reference_resample is None
     # assert m.latitude is None
     # assert m.longitude is None
-    assert m.floor_Topt is True
 
 
 # Todo: Break these up into separate functions?
